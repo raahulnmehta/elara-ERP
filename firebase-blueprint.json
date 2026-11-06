@@ -1,0 +1,554 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "User account identity, role assignment and active status",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 120 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "role": {
+          "type": "string",
+          "enum": [
+            "super_admin",
+            "general_manager",
+            "store_manager",
+            "business_manager",
+            "sales_executive",
+            "interior_designer",
+            "project_manager",
+            "finance_manager"
+          ]
+        },
+        "assignedStoreId": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["active", "pending", "deactivated"] },
+        "invitedBy": { "type": "string", "maxLength": 120 },
+        "lastLoginAt": { "type": "string" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" },
+        "createdBy": { "type": "string" }
+      },
+      "required": ["uid", "email", "role", "status", "createdAt", "updatedAt", "createdBy"]
+    },
+    "Employee": {
+      "title": "Employee",
+      "description": "Staff profile record linked to experience centres and payroll department",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "userId": { "type": "string", "maxLength": 128 },
+        "fullName": { "type": "string", "maxLength": 120 },
+        "email": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 20 },
+        "role": {
+          "type": "string",
+          "enum": [
+            "super_admin",
+            "general_manager",
+            "store_manager",
+            "business_manager",
+            "sales_executive",
+            "interior_designer",
+            "project_manager",
+            "finance_manager"
+          ]
+        },
+        "storeId": { "type": "string", "maxLength": 64 },
+        "department": { "type": "string", "maxLength": 60 },
+        "commissionPct": { "type": "number" },
+        "active": { "type": "boolean" },
+        "joiningDate": { "type": "string" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" },
+        "createdBy": { "type": "string" }
+      },
+      "required": ["fullName", "email", "role", "storeId", "active", "createdAt", "updatedAt", "createdBy"]
+    },
+    "Store": {
+      "title": "Store",
+      "description": "Elara Living flagship experience centre or design studio branch",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string", "maxLength": 120 },
+        "code": { "type": "string", "maxLength": 20 },
+        "city": { "type": "string", "maxLength": 60 },
+        "address": { "type": "string", "maxLength": 300 },
+        "phone": { "type": "string", "maxLength": 20 },
+        "email": { "type": "string", "maxLength": 100 },
+        "managerName": { "type": "string", "maxLength": 100 },
+        "managerId": { "type": "string", "maxLength": 128 },
+        "active": { "type": "boolean" },
+        "monthlyTargetPaise": { "type": "integer" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" },
+        "createdBy": { "type": "string" }
+      },
+      "required": ["name", "code", "city", "active", "monthlyTargetPaise", "createdAt", "updatedAt", "createdBy"]
+    },
+    "Lead": {
+      "title": "Lead",
+      "description": "Prospective interior and modular client opportunity",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "clientName": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 20 },
+        "email": { "type": "string", "maxLength": 100 },
+        "projectType": { "type": "string" },
+        "propertyType": { "type": "string" },
+        "propertyLocation": { "type": "string", "maxLength": 250 },
+        "budgetRangePaise": { "type": "integer" },
+        "source": { "type": "string" },
+        "stage": { "type": "string" },
+        "storeId": { "type": "string", "maxLength": 64 },
+        "assignedTo": { "type": "string", "maxLength": 120 },
+        "assignedDesignerId": { "type": "string", "maxLength": 128 },
+        "notes": { "type": "string", "maxLength": 3000 },
+        "followUpDate": { "type": "string" },
+        "priority": { "type": "string" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" },
+        "createdBy": { "type": "string" }
+      },
+      "required": ["clientName", "phone", "projectType", "stage", "storeId", "createdAt", "updatedAt", "createdBy"]
+    },
+    "LeadActivity": {
+      "title": "LeadActivity",
+      "description": "Interaction log, meeting note, call report or WhatsApp interaction for a lead",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "leadId": { "type": "string", "maxLength": 64 },
+        "storeId": { "type": "string", "maxLength": 64 },
+        "type": { "type": "string", "enum": ["call", "meeting", "whatsapp", "email", "site_measurement", "note"] },
+        "title": { "type": "string", "maxLength": 150 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "performedBy": { "type": "string", "maxLength": 120 },
+        "nextFollowUpDate": { "type": "string" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" },
+        "createdBy": { "type": "string" }
+      },
+      "required": ["leadId", "type", "title", "performedBy", "createdAt", "updatedAt", "createdBy"]
+    },
+    "Customer": {
+      "title": "Customer",
+      "description": "Verified client account with active property specifications and orders",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 20 },
+        "email": { "type": "string", "maxLength": 100 },
+        "address": { "type": "string", "maxLength": 300 },
+        "city": { "type": "string", "maxLength": 60 },
+        "pinCode": { "type": "string", "maxLength": 10 },
+        "storeId": { "type": "string", "maxLength": 64 },
+        "leadId": { "type": "string", "maxLength": 64 },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" },
+        "createdBy": { "type": "string" }
+      },
+      "required": ["name", "phone", "storeId", "createdAt", "updatedAt", "createdBy"]
+    },
+    "SiteVisit": {
+      "title": "SiteVisit",
+      "description": "Architectural survey, laser measurement check and site inspection",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "leadId": { "type": "string", "maxLength": 64 },
+        "clientName": { "type": "string", "maxLength": 120 },
+        "clientPhone": { "type": "string", "maxLength": 20 },
+        "siteAddress": { "type": "string", "maxLength": 300 },
+        "visitDate": { "type": "string" },
+        "visitSlot": { "type": "string", "maxLength": 60 },
+        "assignedEngineer": { "type": "string", "maxLength": 100 },
+        "assignedEngineerId": { "type": "string", "maxLength": 128 },
+        "storeId": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string" },
+        "checklistNotes": { "type": "string", "maxLength": 3000 },
+        "measurementsTaken": { "type": "boolean" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" },
+        "createdBy": { "type": "string" }
+      },
+      "required": ["clientName", "visitDate", "storeId", "status", "createdAt", "updatedAt", "createdBy"]
+    },
+    "DesignProject": {
+      "title": "DesignProject",
+      "description": "Architectural space plan, 3D renders and technical CAD drawings workspace",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "projectName": { "type": "string", "maxLength": 150 },
+        "leadId": { "type": "string", "maxLength": 64 },
+        "customerId": { "type": "string", "maxLength": 64 },
+        "leadOrClientName": { "type": "string", "maxLength": 120 },
+        "storeId": { "type": "string", "maxLength": 64 },
+        "designerName": { "type": "string", "maxLength": 100 },
+        "currentPhase": { "type": "string" },
+        "version": { "type": "string", "maxLength": 20 },
+        "driveFolderUrl": { "type": "string", "maxLength": 500 },
+        "notes": { "type": "string", "maxLength": 3000 },
+        "clientApproved": { "type": "boolean" },
+        "clientApprovedAt": { "type": "string" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" },
+        "createdBy": { "type": "string" }
+      },
+      "required": ["projectName", "currentPhase", "storeId", "createdAt", "updatedAt", "createdBy"]
+    },
+    "Quotation": {
+      "title": "Quotation",
+      "description": "Itemized Bill of Quantities (BOQ) with materials, GST, and discount governance",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "quoteNumber": { "type": "string", "maxLength": 60 },
+        "leadId": { "type": "string", "maxLength": 64 },
+        "customerId": { "type": "string", "maxLength": 64 },
+        "clientName": { "type": "string", "maxLength": 120 },
+        "clientPhone": { "type": "string", "maxLength": 20 },
+        "clientEmail": { "type": "string", "maxLength": 100 },
+        "propertyAddress": { "type": "string", "maxLength": 300 },
+        "storeId": { "type": "string", "maxLength": 64 },
+        "version": { "type": "integer" },
+        "subtotalPaise": { "type": "integer" },
+        "discountPaise": { "type": "integer" },
+        "discountPercentage": { "type": "number" },
+        "discountApproved": { "type": "boolean" },
+        "discountApprover": { "type": "string", "maxLength": 100 },
+        "gstPaise": { "type": "integer" },
+        "totalPaise": { "type": "integer" },
+        "status": { "type": "string" },
+        "itemsJson": { "type": "string" },
+        "validUntil": { "type": "string" },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" },
+        "createdBy": { "type": "string" }
+      },
+      "required": ["quoteNumber", "clientName", "storeId", "subtotalPaise", "totalPaise", "status", "createdAt", "updatedAt", "createdBy"]
+    },
+    "Booking": {
+      "title": "Booking",
+      "description": "Executed contract order converted from approved quotation",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "orderNumber": { "type": "string", "maxLength": 60 },
+        "quotationId": { "type": "string", "maxLength": 64 },
+        "customerId": { "type": "string", "maxLength": 64 },
+        "clientName": { "type": "string", "maxLength": 120 },
+        "storeId": { "type": "string", "maxLength": 64 },
+        "totalContractPaise": { "type": "integer" },
+        "advanceRequiredPaise": { "type": "integer" },
+        "totalCollectedPaise": { "type": "integer" },
+        "outstandingPaise": { "type": "integer" },
+        "bookingDate": { "type": "string" },
+        "targetHandoverDate": { "type": "string" },
+        "status": { "type": "string" },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" },
+        "createdBy": { "type": "string" }
+      },
+      "required": ["orderNumber", "clientName", "storeId", "totalContractPaise", "totalCollectedPaise", "status", "createdAt", "updatedAt", "createdBy"]
+    },
+    "Payment": {
+      "title": "Payment",
+      "description": "Permanent immutable financial payment receipt or audited adjustment",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "receiptNumber": { "type": "string", "maxLength": 60 },
+        "bookingId": { "type": "string", "maxLength": 64 },
+        "clientName": { "type": "string", "maxLength": 120 },
+        "storeId": { "type": "string", "maxLength": 64 },
+        "amountPaise": { "type": "integer" },
+        "paymentMode": { "type": "string" },
+        "transactionRef": { "type": "string", "maxLength": 100 },
+        "milestone": { "type": "string" },
+        "invoiceNumber": { "type": "string", "maxLength": 60 },
+        "paymentDate": { "type": "string" },
+        "status": { "type": "string" },
+        "isAdjustment": { "type": "boolean" },
+        "adjustmentReason": { "type": "string", "maxLength": 500 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" },
+        "createdBy": { "type": "string" }
+      },
+      "required": ["receiptNumber", "bookingId", "amountPaise", "paymentMode", "paymentDate", "status", "createdAt", "updatedAt", "createdBy"]
+    },
+    "Project": {
+      "title": "Project",
+      "description": "On-site execution, manufacturing dispatch and snag resolution",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "projectCode": { "type": "string", "maxLength": 60 },
+        "bookingId": { "type": "string", "maxLength": 64 },
+        "title": { "type": "string", "maxLength": 150 },
+        "clientName": { "type": "string", "maxLength": 120 },
+        "storeId": { "type": "string", "maxLength": 64 },
+        "projectManager": { "type": "string", "maxLength": 100 },
+        "siteSupervisor": { "type": "string", "maxLength": 100 },
+        "currentStage": { "type": "string" },
+        "progressPercentage": { "type": "integer" },
+        "snagCount": { "type": "integer" },
+        "openSnags": { "type": "integer" },
+        "startDate": { "type": "string" },
+        "targetCompletionDate": { "type": "string" },
+        "actualCompletionDate": { "type": "string" },
+        "status": { "type": "string" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" },
+        "createdBy": { "type": "string" }
+      },
+      "required": ["projectCode", "bookingId", "title", "storeId", "currentStage", "progressPercentage", "createdAt", "updatedAt", "createdBy"]
+    },
+    "Vendor": {
+      "title": "Vendor",
+      "description": "Accredited material, hardware, board, and appliance supplier partner",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "companyName": { "type": "string", "maxLength": 150 },
+        "category": { "type": "string" },
+        "contactPerson": { "type": "string", "maxLength": 100 },
+        "phone": { "type": "string", "maxLength": 20 },
+        "email": { "type": "string", "maxLength": 100 },
+        "gstin": { "type": "string", "maxLength": 25 },
+        "city": { "type": "string", "maxLength": 60 },
+        "paymentTerms": { "type": "string", "maxLength": 100 },
+        "rating": { "type": "number" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" },
+        "createdBy": { "type": "string" }
+      },
+      "required": ["companyName", "category", "active", "createdAt", "updatedAt", "createdBy"]
+    },
+    "PurchaseOrder": {
+      "title": "PurchaseOrder",
+      "description": "Procurement order placed with vendor for project materials",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "poNumber": { "type": "string", "maxLength": 60 },
+        "vendorId": { "type": "string", "maxLength": 64 },
+        "vendorName": { "type": "string", "maxLength": 150 },
+        "projectId": { "type": "string", "maxLength": 64 },
+        "projectCode": { "type": "string", "maxLength": 60 },
+        "storeId": { "type": "string", "maxLength": 64 },
+        "amountPaise": { "type": "integer" },
+        "status": { "type": "string" },
+        "orderDate": { "type": "string" },
+        "expectedDeliveryDate": { "type": "string" },
+        "itemsSummary": { "type": "string", "maxLength": 1500 },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" },
+        "createdBy": { "type": "string" }
+      },
+      "required": ["poNumber", "vendorId", "amountPaise", "status", "createdAt", "updatedAt", "createdBy"]
+    },
+    "Expense": {
+      "title": "Expense",
+      "description": "Showroom rent, display mock-up upgrade, utility, or site survey expense",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string", "maxLength": 150 },
+        "storeId": { "type": "string", "maxLength": 64 },
+        "category": { "type": "string" },
+        "amountPaise": { "type": "integer" },
+        "expenseDate": { "type": "string" },
+        "paidTo": { "type": "string", "maxLength": 120 },
+        "paymentMode": { "type": "string", "maxLength": 60 },
+        "invoiceRef": { "type": "string", "maxLength": 60 },
+        "status": { "type": "string" },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" },
+        "createdBy": { "type": "string" }
+      },
+      "required": ["title", "storeId", "category", "amountPaise", "expenseDate", "status", "createdAt", "updatedAt", "createdBy"]
+    },
+    "Target": {
+      "title": "Target",
+      "description": "Experience centre monthly and quarterly sales and collection targets",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "storeId": { "type": "string", "maxLength": 64 },
+        "storeName": { "type": "string", "maxLength": 100 },
+        "financialYear": { "type": "string", "maxLength": 20 },
+        "month": { "type": "string", "maxLength": 20 },
+        "targetSalesPaise": { "type": "integer" },
+        "achievedSalesPaise": { "type": "integer" },
+        "targetCollectionPaise": { "type": "integer" },
+        "achievedCollectionPaise": { "type": "integer" },
+        "leadsTarget": { "type": "integer" },
+        "leadsAchieved": { "type": "integer" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" },
+        "createdBy": { "type": "string" }
+      },
+      "required": ["storeId", "financialYear", "month", "targetSalesPaise", "targetCollectionPaise", "createdAt", "updatedAt", "createdBy"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "User or team alerts for approvals, stage advances and reminders",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "recipientUserId": { "type": "string", "maxLength": 128 },
+        "recipientEmail": { "type": "string", "maxLength": 120 },
+        "title": { "type": "string", "maxLength": 150 },
+        "message": { "type": "string", "maxLength": 1000 },
+        "type": { "type": "string", "enum": ["approval_request", "milestone_update", "site_alert", "system"] },
+        "read": { "type": "boolean" },
+        "linkUrl": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string" },
+        "createdBy": { "type": "string" }
+      },
+      "required": ["title", "message", "type", "read", "createdAt", "createdBy"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Permanent immutable event log of all financial modifications, approvals, and role updates",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "action": { "type": "string", "maxLength": 100 },
+        "entityType": { "type": "string", "maxLength": 60 },
+        "entityId": { "type": "string", "maxLength": 64 },
+        "storeId": { "type": "string", "maxLength": 64 },
+        "details": { "type": "string", "maxLength": 3000 },
+        "userEmail": { "type": "string", "maxLength": 120 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "timestamp": { "type": "string" }
+      },
+      "required": ["action", "entityType", "entityId", "userEmail", "timestamp"]
+    },
+    "IntegrationLog": {
+      "title": "IntegrationLog",
+      "description": "API delivery confirmation receipt for WhatsApp, Google Sheets, Gmail, Calendar, Drive",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "service": { "type": "string", "enum": ["whatsapp", "google_sheets", "gmail", "google_calendar", "google_drive"] },
+        "status": { "type": "string", "maxLength": 40 },
+        "messageId": { "type": "string", "maxLength": 128 },
+        "recipient": { "type": "string", "maxLength": 120 },
+        "details": { "type": "string", "maxLength": 2000 },
+        "timestamp": { "type": "string" },
+        "triggeredBy": { "type": "string", "maxLength": 120 }
+      },
+      "required": ["service", "status", "timestamp", "triggeredBy"]
+    },
+    "Setting": {
+      "title": "Setting",
+      "description": "Global enterprise configuration for tax, discounts, roles and business parameters",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "key": { "type": "string", "maxLength": 100 },
+        "value": { "type": "string", "maxLength": 10000 },
+        "category": { "type": "string", "maxLength": 60 },
+        "updatedAt": { "type": "string" },
+        "updatedBy": { "type": "string" }
+      },
+      "required": ["key", "value", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "User",
+      "description": "User profiles, roles, permissions and account status"
+    },
+    "/employees/{employeeId}": {
+      "schema": "Employee",
+      "description": "Staff roster and experience centre assignments"
+    },
+    "/stores/{storeId}": {
+      "schema": "Store",
+      "description": "Experience centre branches and sales capacity"
+    },
+    "/leads/{leadId}": {
+      "schema": "Lead",
+      "description": "Prospective clients and CRM pipeline"
+    },
+    "/leadActivities/{activityId}": {
+      "schema": "LeadActivity",
+      "description": "Lead interaction history, calls and WhatsApp logs"
+    },
+    "/customers/{customerId}": {
+      "schema": "Customer",
+      "description": "Master client directory"
+    },
+    "/siteVisits/{visitId}": {
+      "schema": "SiteVisit",
+      "description": "Site surveys and laser measurement visits"
+    },
+    "/designProjects/{designId}": {
+      "schema": "DesignProject",
+      "description": "3D renders, CAD drawings and client sign-offs"
+    },
+    "/quotations/{quoteId}": {
+      "schema": "Quotation",
+      "description": "Bill of quantities and client commercial quotes"
+    },
+    "/bookings/{bookingId}": {
+      "schema": "Booking",
+      "description": "Executed project contracts and order milestones"
+    },
+    "/payments/{paymentId}": {
+      "schema": "Payment",
+      "description": "Immutable client payment vouchers and adjustments"
+    },
+    "/projects/{projectId}": {
+      "schema": "Project",
+      "description": "Modular execution, site installation and snag lists"
+    },
+    "/vendors/{vendorId}": {
+      "schema": "Vendor",
+      "description": "Accredited hardware, board, and appliance suppliers"
+    },
+    "/purchaseOrders/{poId}": {
+      "schema": "PurchaseOrder",
+      "description": "Material procurement orders"
+    },
+    "/expenses/{expenseId}": {
+      "schema": "Expense",
+      "description": "Showroom rent, display mock-up and operational burn"
+    },
+    "/targets/{targetId}": {
+      "schema": "Target",
+      "description": "AOP sales and collection targets"
+    },
+    "/notifications/{notificationId}": {
+      "schema": "Notification",
+      "description": "User alerts and approval tasks"
+    },
+    "/auditLogs/{logId}": {
+      "schema": "AuditLog",
+      "description": "Permanent immutable audit trail"
+    },
+    "/integrationLogs/{logId}": {
+      "schema": "IntegrationLog",
+      "description": "External integration delivery confirmation receipts"
+    },
+    "/settings/{settingId}": {
+      "schema": "Setting",
+      "description": "Enterprise tax, discount limits and system settings"
+    }
+  }
+}

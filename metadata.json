@@ -1,0 +1,6 @@
+{
+  "name": "Elara Living ERP",
+  "description": "Enterprise Resource Planning for Elara Living - Premium Interior Design, Modular Kitchens, and Turnkey Projects.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

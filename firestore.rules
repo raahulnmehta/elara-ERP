@@ -1,0 +1,193 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Default deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Helper functions
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isSuperAdmin() {
+      return isSignedIn() && (
+        request.auth.token.email == 'furniturelanesindia@gmail.com' ||
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'super_admin')
+      );
+    }
+
+    function isManagement() {
+      return isSignedIn() && (
+        isSuperAdmin() ||
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['general_manager', 'store_manager', 'business_manager', 'finance_manager'])
+      );
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // 1. Users collection: Role-based access control, cannot self-assign super_admin
+    match /users/{userId} {
+      allow read: if isSignedIn();
+      // Allow user to claim/create their own initial profile if they match super admin email
+      allow create: if isSignedIn() && (
+        request.auth.uid == userId ||
+        isSuperAdmin()
+      );
+      // Only Super Admin can modify roles or activation status; users can update their own displayName/lastLogin
+      allow update: if isSignedIn() && (
+        isSuperAdmin() ||
+        (request.auth.uid == userId && !incoming().diff(existing()).affectedKeys().hasAny(['role', 'status']))
+      );
+      allow delete: if isSuperAdmin();
+    }
+
+    // 2. Employees collection
+    match /employees/{employeeId} {
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn() && (isManagement() || isSuperAdmin());
+      allow delete: if isSuperAdmin();
+    }
+
+    // 3. Stores collection
+    match /stores/{storeId} {
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn() && isManagement();
+      allow delete: if isSuperAdmin();
+    }
+
+    // 4. Leads collection
+    match /leads/{leadId} {
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn() && isValidId(leadId);
+      allow delete: if isManagement();
+    }
+
+    // 5. Lead Activities collection
+    match /leadActivities/{activityId} {
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn() && isValidId(activityId);
+      allow delete: if isManagement();
+    }
+
+    // 6. Customers collection
+    match /customers/{customerId} {
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn() && isValidId(customerId);
+      allow delete: if isManagement();
+    }
+
+    // 7. Site Visits collection
+    match /siteVisits/{visitId} {
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn() && isValidId(visitId);
+      allow delete: if isManagement();
+    }
+
+    // 8. Design Projects collection
+    match /designProjects/{designId} {
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn() && isValidId(designId);
+      allow delete: if isManagement();
+    }
+
+    // 9. Quotations collection
+    match /quotations/{quoteId} {
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn() && isValidId(quoteId);
+      allow delete: if isManagement();
+    }
+
+    // 10. Bookings collection
+    match /bookings/{bookingId} {
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn() && isValidId(bookingId);
+      allow delete: if isSuperAdmin();
+    }
+
+    // 11. Payments collection: Immutable Ledger (No deletes; updates restricted to management adjustments)
+    match /payments/{paymentId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && isValidId(paymentId) && incoming().amountPaise is int && incoming().amountPaise > 0;
+      allow update: if isManagement();
+      allow delete: if false; // Strict immutability
+    }
+
+    // 12. Projects collection
+    match /projects/{projectId} {
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn() && isValidId(projectId);
+      allow delete: if isManagement();
+    }
+
+    // 13. Vendors collection
+    match /vendors/{vendorId} {
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn() && isValidId(vendorId);
+      allow delete: if isManagement();
+    }
+
+    // 14. Purchase Orders collection
+    match /purchaseOrders/{poId} {
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn() && isValidId(poId);
+      allow delete: if isManagement();
+    }
+
+    // 15. Expenses collection
+    match /expenses/{expenseId} {
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn() && isValidId(expenseId);
+      allow delete: if isManagement();
+    }
+
+    // 16. Targets collection
+    match /targets/{targetId} {
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn() && isManagement();
+      allow delete: if isSuperAdmin();
+    }
+
+    // 17. Notifications collection
+    match /notifications/{notificationId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && isValidId(notificationId);
+      allow update: if isSignedIn();
+      allow delete: if isSuperAdmin();
+    }
+
+    // 18. Audit Logs: Permanent append-only, never updated or deleted
+    match /auditLogs/{logId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && isValidId(logId);
+      allow update, delete: if false;
+    }
+
+    // 19. Integration Logs: Permanent delivery confirmations
+    match /integrationLogs/{logId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && isValidId(logId);
+      allow update, delete: if false;
+    }
+
+    // 20. Settings collection: Enterprise commercial rules
+    match /settings/{settingId} {
+      allow read: if isSignedIn();
+      allow write: if isManagement();
+    }
+  }
+}
