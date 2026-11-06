@@ -25,49 +25,100 @@ if (process.env.GEMINI_API_KEY) {
   });
 }
 
-// Business Calculations Validator (Paise accuracy & GST rules)
+// Business Calculations Validator (Paise accuracy, GST rules & Discount Authorization)
 app.post('/api/validate-calculation', (req: Request, res: Response) => {
   try {
-    const { items, discountPercentage = 0, defaultGstRate = 18 } = req.body;
+    const {
+      items,
+      discountPercentage = 0,
+      defaultGstRate = 18,
+      userRole = 'sales_executive',
+    } = req.body;
 
     if (!Array.isArray(items)) {
       return res.status(400).json({ error: 'items must be an array' });
     }
 
-    let calculatedSubtotalPaise = 0;
-    let calculatedGstPaise = 0;
+    let calculatedGrossSubtotalPaise = 0;
+    let calculatedLineDiscountPaise = 0;
+    let calculatedTaxableSubtotalPaise = 0;
+    let calculatedTotalGstPaise = 0;
 
-    for (const item of items) {
+    const validatedItems = items.map((item: any, index: number) => {
       const quantity = Math.max(0, Number(item.quantity) || 1);
       const unitRatePaise = Math.max(0, Math.round(Number(item.ratePaise) || 0));
-      const lineTotalPaise = quantity * unitRatePaise;
-      calculatedSubtotalPaise += lineTotalPaise;
+      const lineGrossPaise = quantity * unitRatePaise;
+
+      const lineDiscountPct = Math.min(100, Math.max(0, Number(item.lineDiscountPct) || 0));
+      const lineDiscPaise = Math.round((lineGrossPaise * lineDiscountPct) / 100);
+      const lineTaxablePaise = lineGrossPaise - lineDiscPaise;
 
       const gstRate = item.gstRate !== undefined ? Number(item.gstRate) : defaultGstRate;
-      const itemGst = Math.round((lineTotalPaise * gstRate) / 100);
-      calculatedGstPaise += itemGst;
-    }
+      const lineGstPaise = Math.round((lineTaxablePaise * gstRate) / 100);
+      const lineTotalPaise = lineTaxablePaise + lineGstPaise;
 
-    const discountPaise = Math.round((calculatedSubtotalPaise * Math.min(100, Math.max(0, Number(discountPercentage)))) / 100);
-    const discountedSubtotalPaise = calculatedSubtotalPaise - discountPaise;
-    const effectiveGstPaise = Math.round((discountedSubtotalPaise * defaultGstRate) / 100);
-    const calculatedTotalPaise = discountedSubtotalPaise + effectiveGstPaise;
+      calculatedGrossSubtotalPaise += lineGrossPaise;
+      calculatedLineDiscountPaise += lineDiscPaise;
+      calculatedTaxableSubtotalPaise += lineTaxablePaise;
+      calculatedTotalGstPaise += lineGstPaise;
 
-    const requiresStoreManagerApproval = discountPercentage > 8 && discountPercentage <= 15;
-    const requiresDirectorApproval = discountPercentage > 15;
+      return {
+        ...item,
+        id: item.id || `item_${index + 1}`,
+        quantity,
+        ratePaise: unitRatePaise,
+        lineDiscountPct,
+        taxablePaise: lineTaxablePaise,
+        gstRate,
+        gstPaise: lineGstPaise,
+        lineTotalPaise,
+      };
+    });
+
+    // Commercial overall discount applied to taxable subtotal
+    const overallDiscountPct = Math.min(100, Math.max(0, Number(discountPercentage) || 0));
+    const commercialDiscountPaise = Math.round((calculatedTaxableSubtotalPaise * overallDiscountPct) / 100);
+    const finalTaxablePaise = Math.max(0, calculatedTaxableSubtotalPaise - commercialDiscountPaise);
+
+    // Calculate effective GST on the final discounted taxable value
+    const finalGstPaise = Math.round((finalTaxablePaise * defaultGstRate) / 100);
+    const calculatedTotalPaise = finalTaxablePaise + finalGstPaise;
+    const totalDiscountPaise = calculatedLineDiscountPaise + commercialDiscountPaise;
+
+    // Determine Authorized Limits by Role
+    let authorizedLimitPct = 5;
+    if (userRole === 'store_manager') authorizedLimitPct = 12;
+    else if (userRole === 'business_manager' || userRole === 'general_manager') authorizedLimitPct = 18;
+    else if (userRole === 'super_admin') authorizedLimitPct = 100;
+
+    const requiresStoreManagerApproval = overallDiscountPct > 5 && overallDiscountPct <= 12;
+    const requiresGeneralManagerApproval = overallDiscountPct > 12 && overallDiscountPct <= 18;
+    const requiresDirectorApproval = overallDiscountPct > 18;
+    const canSelfApprove = overallDiscountPct <= authorizedLimitPct;
+
+    let requiredApproverRole = 'Self-Approved';
+    if (requiresDirectorApproval) requiredApproverRole = 'Super Admin / Director';
+    else if (requiresGeneralManagerApproval) requiredApproverRole = 'General Manager / Business Manager';
+    else if (requiresStoreManagerApproval) requiredApproverRole = 'Store Manager';
 
     return res.json({
       success: true,
-      subtotalPaise: calculatedSubtotalPaise,
-      discountPaise,
-      discountedSubtotalPaise,
-      gstPaise: effectiveGstPaise,
+      subtotalPaise: calculatedGrossSubtotalPaise,
+      lineDiscountPaise: calculatedLineDiscountPaise,
+      taxableSubtotalPaise: calculatedTaxableSubtotalPaise,
+      discountPaise: commercialDiscountPaise,
+      totalDiscountPaise,
+      finalTaxablePaise,
+      gstPaise: finalGstPaise,
       totalPaise: calculatedTotalPaise,
+      items: validatedItems,
       discountAudit: {
-        percentage: discountPercentage,
-        requiresStoreManagerApproval,
-        requiresDirectorApproval,
-        isStandard: discountPercentage <= 8,
+        requestedPercentage: overallDiscountPct,
+        authorizedLimitPct,
+        canSelfApprove,
+        requiresApproval: !canSelfApprove,
+        requiredApproverRole,
+        isStandard: overallDiscountPct <= 5,
       },
     });
   } catch (err: any) {
@@ -128,6 +179,501 @@ Provide proactive site solutions for modular kitchen & wardrobe installations (c
   } catch (err: any) {
     console.error('Gemini error:', err);
     return res.status(500).json({ error: err.message || 'Gemini generation failure' });
+  }
+});
+
+// Ground-Truth Fact Calculator & Formatter for ERP Assistant
+function computeGroundTruthFacts(context: any, user: any, requestedStoreId?: string) {
+  const currentTime = context?.currentTime || new Date().toISOString();
+  const now = new Date(currentTime);
+  const currentYear = now.getFullYear();
+  const currentMonth = now.getMonth(); // 0-indexed
+
+  // Month boundary (Asia/Kolkata / current local time)
+  const monthStart = new Date(currentYear, currentMonth, 1, 0, 0, 0);
+  const monthEnd = new Date(currentYear, currentMonth + 1, 0, 23, 59, 59);
+
+  const userRole = user?.role || 'sales_executive';
+  const isStoreRestricted = ['store_manager', 'sales_executive', 'interior_designer'].includes(userRole);
+  const effectiveStoreId = isStoreRestricted && user?.assignedStoreId
+    ? user.assignedStoreId
+    : (requestedStoreId && requestedStoreId !== 'all' ? requestedStoreId : 'all');
+
+  const rawLeads: any[] = context?.leads || [];
+  const rawBookings: any[] = context?.bookings || [];
+  const rawPayments: any[] = context?.payments || [];
+  const rawQuotations: any[] = context?.quotations || [];
+  const rawProjects: any[] = context?.projects || [];
+  const rawEmployees: any[] = context?.employees || [];
+  const rawStores: any[] = context?.stores || [];
+  const rawTargets: any[] = context?.targets || [];
+  const rawExpenses: any[] = context?.expenses || [];
+
+  // Store Scoping
+  const filterByStore = (list: any[]) => {
+    if (effectiveStoreId === 'all') return list;
+    return list.filter((item) => item.storeId === effectiveStoreId);
+  };
+
+  const leads = filterByStore(rawLeads);
+  const bookings = filterByStore(rawBookings);
+  const payments = filterByStore(rawPayments);
+  const quotations = filterByStore(rawQuotations);
+  const projects = filterByStore(rawProjects);
+  const expenses = filterByStore(rawExpenses);
+
+  // 1. Current Month Bookings
+  const currentMonthBookings = bookings.filter((b) => {
+    if (b.status === 'cancelled') return false;
+    try {
+      const d = new Date(b.bookingDate || b.createdAt);
+      return d >= monthStart && d <= monthEnd;
+    } catch {
+      return false;
+    }
+  });
+
+  const currentMonthBookingValuePaise = currentMonthBookings.reduce(
+    (sum, b) => sum + (Number(b.totalContractPaise) || 0),
+    0
+  );
+  const allTimeBookingsCount = bookings.filter((b) => b.status !== 'cancelled').length;
+  const allTimeBookingValuePaise = bookings
+    .filter((b) => b.status !== 'cancelled')
+    .reduce((sum, b) => sum + (Number(b.totalContractPaise) || 0), 0);
+
+  // 2. Payments (Cash Collected)
+  const currentMonthClearedPayments = payments.filter((p) => {
+    if (p.status !== 'cleared' && p.status !== 'received') return false;
+    try {
+      const d = new Date(p.paymentDate || p.createdAt);
+      return d >= monthStart && d <= monthEnd;
+    } catch {
+      return false;
+    }
+  });
+
+  const currentMonthCashCollectedPaise = currentMonthClearedPayments.reduce(
+    (sum, p) => sum + (p.isAdjustment ? -p.amountPaise : p.amountPaise),
+    0
+  );
+
+  const allTimeCashCollectedPaise = payments
+    .filter((p) => p.status === 'cleared' || p.status === 'received')
+    .reduce((sum, p) => sum + (p.isAdjustment ? -p.amountPaise : p.amountPaise), 0);
+
+  // 3. Outstanding Collections (Receivables due)
+  const outstandingBookings = bookings.filter(
+    (b) => b.status !== 'cancelled' && (Number(b.outstandingPaise) || 0) > 0
+  );
+  const totalOutstandingPaise = outstandingBookings.reduce(
+    (sum, b) => sum + (Number(b.outstandingPaise) || 0),
+    0
+  );
+
+  // 4. Invoiced / Recognized Revenue (Milestone completed work)
+  let recognizedRevenuePaise = 0;
+  bookings.filter((b) => b.status !== 'cancelled').forEach((b) => {
+    const proj = projects.find((p) => p.bookingId === b.id);
+    if (proj) {
+      recognizedRevenuePaise += Math.round((Number(b.totalContractPaise) * (Number(proj.progressPercentage) || 0)) / 100);
+    } else if (b.status === 'completed') {
+      recognizedRevenuePaise += Number(b.totalContractPaise) || 0;
+    } else {
+      recognizedRevenuePaise += Math.min(Number(b.totalCollectedPaise) || 0, Number(b.totalContractPaise) || 0);
+    }
+  });
+
+  // 5. Unfollowed Leads & Overdue Follow-ups
+  const overdueLeads = leads.filter((l) => {
+    if (l.stage === 'won' || l.stage === 'lost' || l.stage === 'booked') return false;
+    // Check if nextFollowUpDate is in past
+    if (l.nextFollowUpDate) {
+      try {
+        const fDate = new Date(l.nextFollowUpDate);
+        return fDate < now;
+      } catch {
+        return false;
+      }
+    }
+    // Or if stage is 'new' and received more than 48 hours ago
+    if (l.stage === 'new') {
+      try {
+        const cDate = new Date(l.createdAt);
+        return (now.getTime() - cDate.getTime()) > 48 * 3600 * 1000;
+      } catch {
+        return true;
+      }
+    }
+    return false;
+  });
+
+  // 6. Employee Conversion Leaderboard
+  const employeeConversions = rawEmployees.map((emp) => {
+    const empLeads = leads.filter((l) => l.assignedTo === emp.id || l.assignedToName === emp.fullName || l.assignedDesignerId === emp.id);
+    const empBookings = bookings.filter((b) => b.salesOwnerId === emp.id || b.assignedDesignerId === emp.id);
+    const bookedValue = empBookings.reduce((sum, b) => sum + (Number(b.totalContractPaise) || 0), 0);
+    const conversionRate = empLeads.length > 0 ? (empBookings.length / empLeads.length) * 100 : 0;
+    return {
+      id: emp.id,
+      name: emp.fullName,
+      role: emp.role,
+      storeName: emp.storeName || 'Central',
+      leadsCount: empLeads.length,
+      bookingsCount: empBookings.length,
+      conversionRatePct: Number(conversionRate.toFixed(1)),
+      bookedValuePaise: bookedValue,
+    };
+  }).sort((a, b) => b.conversionRatePct - a.conversionRatePct || b.bookingsCount - a.bookingsCount);
+
+  const topConversionEmployee = employeeConversions.find((e) => e.leadsCount > 0) || employeeConversions[0];
+
+  // 7. Quotations Awaiting Approval
+  const pendingApprovalQuotes = quotations.filter((q) => {
+    if (q.status === 'draft') return true;
+    if (Number(q.discountPercentage) > 5 && !q.discountApproved) return true;
+    return false;
+  });
+
+  // 8. Delayed Projects
+  const delayedProjects = projects.filter((p) => {
+    if (p.status === 'completed' || p.status === 'cancelled') return false;
+    if (p.isDelayed) return true;
+    if (p.targetCompletionDate) {
+      try {
+        const targetDate = new Date(p.targetCompletionDate);
+        return targetDate < now;
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  });
+
+  // 9. Monthly Targets & Gap
+  const matchingTargets = rawTargets.filter((t) => {
+    if (effectiveStoreId !== 'all') {
+      return t.storeId === effectiveStoreId || t.targetType === 'store';
+    }
+    return t.targetType === 'company';
+  });
+
+  const primaryTarget = matchingTargets[0] || rawTargets[0] || {
+    targetSalesPaise: 150000000,
+    achievedSalesPaise: currentMonthBookingValuePaise,
+    month: now.toLocaleString('en-US', { month: 'long' }),
+    financialYear: `FY ${currentYear}-${currentYear + 1}`,
+  };
+
+  const targetSalesPaise = Number(primaryTarget.targetSalesPaise) || 150000000;
+  const targetAchievedPaise = Number(primaryTarget.achievedSalesPaise) || currentMonthBookingValuePaise;
+  const targetGapPaise = Math.max(0, targetSalesPaise - targetAchievedPaise);
+  const targetAchievementPct = targetSalesPaise > 0 ? ((targetAchievedPaise / targetSalesPaise) * 100).toFixed(1) : '0.0';
+
+  // 10. Lead Source Ranking
+  const sourceStats: Record<string, { count: number; bookings: number; valuePaise: number }> = {};
+  leads.forEach((l) => {
+    const src = l.source || 'Other';
+    if (!sourceStats[src]) sourceStats[src] = { count: 0, bookings: 0, valuePaise: 0 };
+    sourceStats[src].count++;
+    if (l.stage === 'booked' || l.stage === 'won') {
+      sourceStats[src].bookings++;
+      sourceStats[src].valuePaise += Number(l.budgetRangePaise) || 0;
+    }
+  });
+
+  // Also verify against confirmed bookings
+  bookings.filter((b) => b.status !== 'cancelled').forEach((b) => {
+    const linkedLead = rawLeads.find((l) => l.id === b.leadId || l.clientName === b.clientName);
+    const src = linkedLead?.source || 'Walk-in';
+    if (!sourceStats[src]) sourceStats[src] = { count: 0, bookings: 0, valuePaise: 0 };
+    sourceStats[src].valuePaise += Number(b.totalContractPaise) || 0;
+  });
+
+  const sortedLeadSources = Object.entries(sourceStats)
+    .map(([source, stats]) => ({
+      source,
+      bookingsCount: stats.bookings,
+      leadsCount: stats.count,
+      bookedValuePaise: stats.valuePaise,
+    }))
+    .sort((a, b) => b.bookedValuePaise - a.bookedValuePaise || b.bookingsCount - a.bookingsCount);
+
+  const topLeadSource = sortedLeadSources[0] || { source: 'Walk-in', bookingsCount: 0, bookedValuePaise: 0 };
+
+  // Traceable Records Catalog
+  const traceableRecords: any[] = [];
+
+  // Add Bookings
+  currentMonthBookings.forEach((b) => {
+    traceableRecords.push({
+      type: 'booking',
+      id: b.id,
+      reference: b.orderNumber,
+      title: b.clientName,
+      detail: `Contract: ₹${(Number(b.totalContractPaise) / 100).toLocaleString('en-IN')}, Outstanding: ₹${(Number(b.outstandingPaise) / 100).toLocaleString('en-IN')}, Handover: ${b.targetHandoverDate || 'TBD'}`,
+      amountPaise: b.totalContractPaise,
+      status: b.status,
+    });
+  });
+
+  // Add Overdue Leads
+  overdueLeads.forEach((l) => {
+    traceableRecords.push({
+      type: 'lead',
+      id: l.id,
+      reference: l.leadId || l.id,
+      title: l.clientName,
+      detail: `Phone: ${l.phone}, Stage: ${l.stage}, Due: ${l.nextFollowUpDate || 'Overdue (>48h in New)'}, Assigned: ${l.assignedToName || 'Unassigned'}`,
+      amountPaise: l.budgetRangePaise,
+      status: l.stage,
+    });
+  });
+
+  // Add Pending Quotations
+  pendingApprovalQuotes.forEach((q) => {
+    traceableRecords.push({
+      type: 'quotation',
+      id: q.id,
+      reference: q.quoteNumber,
+      title: q.clientName,
+      detail: `Total: ₹${(Number(q.totalPaise) / 100).toLocaleString('en-IN')}, Discount: ${q.discountPercentage}%, Approver Req: ${q.discountApproverRole || (q.discountPercentage > 12 ? 'GM/Super Admin' : 'Store Manager')}`,
+      amountPaise: q.totalPaise,
+      status: q.status,
+    });
+  });
+
+  // Add Delayed Projects
+  delayedProjects.forEach((p) => {
+    traceableRecords.push({
+      type: 'project',
+      id: p.id,
+      reference: p.projectCode,
+      title: p.clientName,
+      detail: `Stage: ${p.currentStage}, Progress: ${p.progressPercentage}%, Target: ${p.targetCompletionDate}, PM: ${p.projectManager}`,
+      status: p.status,
+    });
+  });
+
+  // Add Top Debtors (Outstanding)
+  outstandingBookings.slice(0, 5).forEach((b) => {
+    if (!traceableRecords.some((r) => r.reference === b.orderNumber)) {
+      traceableRecords.push({
+        type: 'booking',
+        id: b.id,
+        reference: b.orderNumber,
+        title: b.clientName,
+        detail: `Outstanding: ₹${(Number(b.outstandingPaise) / 100).toLocaleString('en-IN')} out of ₹${(Number(b.totalContractPaise) / 100).toLocaleString('en-IN')}`,
+        amountPaise: b.outstandingPaise,
+        status: 'Uncollected Balance',
+      });
+    }
+  });
+
+  const activeStoreName = effectiveStoreId === 'all'
+    ? 'All Experience Centres (Company Wide)'
+    : (rawStores.find((s) => s.id === effectiveStoreId)?.name || effectiveStoreId);
+
+  return {
+    currentTime,
+    userRole,
+    effectiveStoreId,
+    activeStoreName,
+    monthName: now.toLocaleString('en-US', { month: 'long', year: 'numeric' }),
+    metrics: {
+      currentMonthBookingValuePaise,
+      currentMonthBookingsCount: currentMonthBookings.length,
+      allTimeBookingValuePaise,
+      allTimeBookingsCount,
+      currentMonthCashCollectedPaise,
+      allTimeCashCollectedPaise,
+      totalOutstandingPaise,
+      outstandingBookingsCount: outstandingBookings.length,
+      recognizedRevenuePaise,
+      overdueLeadsCount: overdueLeads.length,
+      pendingApprovalQuotesCount: pendingApprovalQuotes.length,
+      delayedProjectsCount: delayedProjects.length,
+      topConversionEmployee,
+      targetSalesPaise,
+      targetAchievedPaise,
+      targetGapPaise,
+      targetAchievementPct,
+      topLeadSource,
+      leadSourceRankings: sortedLeadSources.slice(0, 5),
+    },
+    traceableRecords: traceableRecords.slice(0, 20),
+    overdueLeadsList: overdueLeads.slice(0, 8),
+    delayedProjectsList: delayedProjects.slice(0, 8),
+    pendingApprovalQuotesList: pendingApprovalQuotes.slice(0, 8),
+    outstandingOrdersList: outstandingBookings.slice(0, 8),
+  };
+}
+
+// Enterprise AI Business Assistant Endpoint (Zero-Hallucination Ground-Truth Engine)
+app.post('/api/ai/business-query', async (req: Request, res: Response) => {
+  try {
+    if (!aiClient) {
+      return res.status(500).json({
+        error: 'Gemini API is not configured on the server. Please check GEMINI_API_KEY.',
+      });
+    }
+
+    const { query, user, context, storeFilter } = req.body;
+
+    if (!query || typeof query !== 'string') {
+      return res.status(400).json({ error: 'query parameter is required' });
+    }
+
+    // Compute ground truth server-side
+    const facts = computeGroundTruthFacts(context, user, storeFilter);
+
+    // Build strict ground-truth prompt for Gemini 3.8 Flash
+    const systemInstruction = `You are the executive AI Business Assistant for "Elara Living" (ultra-luxury modular interiors & bespoke turnkey homes).
+You must answer business questions from the actual authorised ERP data provided in the GROUND TRUTH facts.
+
+STRICT BUSINESS GOVERNANCE & AI RULES:
+1. NEVER INVENT OR HALLUCINATE NUMBERS. Rely 100% on the verified ground truth data provided.
+2. FINANCIAL ACCURACY: You must strictly distinguish between:
+   - "Booking Value": Contract value of signed client bookings.
+   - "Invoiced Revenue": Recognized milestone billings / completed installation progress.
+   - "Cash Collected": Actual cleared payments received in the bank.
+   - "Outstanding Amount": Customer receivables awaiting collection.
+3. CONTEXT & SCOPE: Every answer must explicitly state:
+   - Date range / period analyzed (e.g. Month of ${facts.monthName}).
+   - Experience Centre Store scope (e.g. ${facts.activeStoreName}).
+   - User Role access level (e.g. ${facts.userRole}).
+   - Data extraction timestamp: ${facts.currentTime}.
+4. CITATIONS & TRACEABILITY: Whenever citing an order, lead, quote or project, reference its exact ID or code in square brackets (e.g. [Order #EL-ORD-2026-004], [Lead #EL-LD-2026-001], [Quote #EL-QT-2026-003], [Project #PRJ-2026-001]).
+5. MISSING DATA: If requested data is not present in the records, state: "This data is unavailable in current ERP records."
+6. GOVERNANCE GUARDRAIL: You are strictly an analytical advisor. You CANNOT approve discounts, verify payments, delete records, or send communications. Mention that action requires authorized human approval where relevant.
+7. FORMAT: Respond in clean, executive Markdown with bold numbers, short bullet points, and an actionable executive conclusion. Currency in INR (₹) using Indian numbering (e.g., ₹24,50,000 or ₹1.25 Cr).`;
+
+    const factsPrompt = `
+=== VERIFIED ERP GROUND TRUTH FACTS ===
+Current Timestamp: ${facts.currentTime}
+User Role: ${facts.userRole}
+Store Scope: ${facts.activeStoreName} (ID: ${facts.effectiveStoreId})
+Period: ${facts.monthName}
+
+1. BOOKING VALUE:
+- Achieved This Month: ₹${(facts.metrics.currentMonthBookingValuePaise / 100).toLocaleString('en-IN')} (${facts.metrics.currentMonthBookingsCount} confirmed orders)
+- All-Time Total Bookings: ₹${(facts.metrics.allTimeBookingValuePaise / 100).toLocaleString('en-IN')} (${facts.metrics.allTimeBookingsCount} orders)
+
+2. CASH & REVENUE:
+- Cash Collected (Cleared Payments) This Month: ₹${(facts.metrics.currentMonthCashCollectedPaise / 100).toLocaleString('en-IN')}
+- All-Time Cash Collected: ₹${(facts.metrics.allTimeCashCollectedPaise / 100).toLocaleString('en-IN')}
+- Recognized Milestone Invoiced Revenue: ₹${(facts.metrics.recognizedRevenuePaise / 100).toLocaleString('en-IN')}
+- Total Outstanding Receivables (Balance Due): ₹${(facts.metrics.totalOutstandingPaise / 100).toLocaleString('en-IN')} (${facts.metrics.outstandingBookingsCount} orders with pending balance)
+
+3. OVERDUE & UNFOLLOWED LEADS:
+- Count of Overdue / Unfollowed Leads: ${facts.metrics.overdueLeadsCount}
+${facts.overdueLeadsList.map((l: any) => `  * [${l.leadId || l.id}] ${l.clientName} | Stage: ${l.stage} | Next Follow-up: ${l.nextFollowUpDate || 'None set (stuck in New)'} | Assigned: ${l.assignedToName || 'Unassigned'}`).join('\n')}
+
+4. EMPLOYEE CONVERSION:
+- Top Conversion Performer: ${facts.metrics.topConversionEmployee?.name || 'N/A'} (${facts.metrics.topConversionEmployee?.role}) with ${facts.metrics.topConversionEmployee?.conversionRatePct}% conversion rate (${facts.metrics.topConversionEmployee?.bookingsCount} bookings closed from ${facts.metrics.topConversionEmployee?.leadsCount} leads, Booked: ₹${((facts.metrics.topConversionEmployee?.bookedValuePaise || 0) / 100).toLocaleString('en-IN')})
+
+5. QUOTATIONS AWAITING APPROVAL:
+- Count of Quotations Awaiting Approval / Draft: ${facts.metrics.pendingApprovalQuotesCount}
+${facts.pendingApprovalQuotesList.map((q: any) => `  * [${q.quoteNumber}] ${q.clientName} | Discount: ${q.discountPercentage}% | Total: ₹${(q.totalPaise / 100).toLocaleString('en-IN')} | Required Approver: ${q.discountApproverRole || 'Store Manager / GM'}`).join('\n')}
+
+6. DELAYED PROJECTS:
+- Count of Delayed Projects: ${facts.metrics.delayedProjectsCount}
+${facts.delayedProjectsList.map((p: any) => `  * [${p.projectCode}] ${p.clientName} | Stage: ${p.currentStage} | Progress: ${p.progressPercentage}% | Target Date: ${p.targetCompletionDate} | PM: ${p.projectManager}`).join('\n')}
+
+7. TARGET VS ACHIEVEMENT (AOP):
+- Monthly Target Sales: ₹${(facts.metrics.targetSalesPaise / 100).toLocaleString('en-IN')}
+- Achieved Sales: ₹${(facts.metrics.targetAchievedPaise / 100).toLocaleString('en-IN')}
+- Pending Gap: ₹${(facts.metrics.targetGapPaise / 100).toLocaleString('en-IN')}
+- Achievement Rate: ${facts.metrics.targetAchievementPct}%
+
+8. TOP LEAD SOURCE:
+- Best Performing Lead Source: ${facts.metrics.topLeadSource.source} with ${facts.metrics.topLeadSource.bookingsCount} bookings (Value: ₹${(facts.metrics.topLeadSource.bookedValuePaise / 100).toLocaleString('en-IN')})
+- Channel Breakdown: ${facts.metrics.leadSourceRankings.map((s: any) => `${s.source}: ${s.bookingsCount} orders (₹${(s.bookedValuePaise / 100).toLocaleString('en-IN')})`).join(', ')}
+
+9. SAMPLE OUTSTANDING ORDERS:
+${facts.outstandingOrdersList.map((b: any) => `  * [${b.orderNumber}] ${b.clientName} | Outstanding: ₹${(b.outstandingPaise / 100).toLocaleString('en-IN')} | Total: ₹${(b.totalContractPaise / 100).toLocaleString('en-IN')}`).join('\n')}
+=== END GROUND TRUTH FACTS ===
+
+User Question: "${query}"
+Answer the user's question directly using the ground truth facts above. Cite relevant source record IDs and state the scope, date range, and financial distinctions.`;
+
+    const response = await aiClient.models.generateContent({
+      model: 'gemini-3.8-flash',
+      contents: factsPrompt,
+      config: {
+        systemInstruction,
+      },
+    });
+
+    const reply = response.text || 'Unable to analyze ERP data at this time.';
+
+    return res.json({
+      success: true,
+      reply,
+      groundTruth: facts.metrics,
+      traceableRecords: facts.traceableRecords,
+      metadata: {
+        timestamp: facts.currentTime,
+        userRole: facts.userRole,
+        storeScope: facts.activeStoreName,
+        timeframe: facts.monthName,
+      },
+    });
+  } catch (err: any) {
+    console.error('Business query error:', err);
+    return res.status(500).json({ error: err.message || 'AI Business query failure' });
+  }
+});
+
+// AI Dashboard Executive Summary Generator
+app.post('/api/ai/dashboard-summary', async (req: Request, res: Response) => {
+  try {
+    if (!aiClient) {
+      return res.status(500).json({
+        error: 'Gemini API is not configured on the server.',
+      });
+    }
+
+    const { user, context, storeFilter } = req.body;
+    const facts = computeGroundTruthFacts(context, user, storeFilter);
+
+    const systemInstruction = `You are the Chief Operating Officer AI for Elara Living. Generate a punchy, 3-section executive summary for the management dashboard based on verified ERP data:
+1. "Performance Snapshot": Booking value vs target, Cash collected vs outstanding, Conversion efficiency.
+2. "Critical Action Alerts": Overdue follow-up leads, delayed projects, quotations awaiting manager approval.
+3. "Strategic Directives": 2 high-impact immediate recommendations.
+Include source citations in square brackets (e.g. [Order #EL-ORD-2026-004], [Lead #EL-LD-2026-001]). Keep under 180 words. Never invent numbers.`;
+
+    const prompt = `Generate executive dashboard intelligence for:
+Store: ${facts.activeStoreName}
+Month: ${facts.monthName}
+Monthly Bookings: ₹${(facts.metrics.currentMonthBookingValuePaise / 100).toLocaleString('en-IN')} (${facts.metrics.currentMonthBookingsCount} orders)
+Cash Collected: ₹${(facts.metrics.currentMonthCashCollectedPaise / 100).toLocaleString('en-IN')}
+Total Outstanding: ₹${(facts.metrics.totalOutstandingPaise / 100).toLocaleString('en-IN')}
+Target Gap: ₹${(facts.metrics.targetGapPaise / 100).toLocaleString('en-IN')} (${facts.metrics.targetAchievementPct}% achieved)
+Overdue Leads: ${facts.metrics.overdueLeadsCount}
+Delayed Projects: ${facts.metrics.delayedProjectsCount}
+Pending Approvals: ${facts.metrics.pendingApprovalQuotesCount}
+Top Performer: ${facts.metrics.topConversionEmployee?.name} (${facts.metrics.topConversionEmployee?.conversionRatePct}%)
+Top Source: ${facts.metrics.topLeadSource.source} (₹${(facts.metrics.topLeadSource.bookedValuePaise / 100).toLocaleString('en-IN')})
+Key Records:
+${facts.traceableRecords.slice(0, 8).map((r: any) => `- [${r.reference}] ${r.title}: ${r.detail}`).join('\n')}`;
+
+    const response = await aiClient.models.generateContent({
+      model: 'gemini-3.8-flash',
+      contents: prompt,
+      config: { systemInstruction },
+    });
+
+    return res.json({
+      success: true,
+      summary: response.text || 'Executive briefing generated from current ERP state.',
+      timestamp: facts.currentTime,
+      traceableRecords: facts.traceableRecords.slice(0, 6),
+      metrics: facts.metrics,
+    });
+  } catch (err: any) {
+    console.error('Dashboard summary error:', err);
+    return res.status(500).json({ error: err.message || 'Dashboard summary generation failure' });
   }
 });
 

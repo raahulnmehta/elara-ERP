@@ -20,6 +20,11 @@ import {
   ChevronDown,
   Layers,
   PieChart,
+  Sparkles,
+  RefreshCw,
+  Copy,
+  Check,
+  ExternalLink,
 } from 'lucide-react';
 import {
   Store,
@@ -75,6 +80,13 @@ export function DashboardView({
   const [storeFilter, setStoreFilter] = useState<string>(selectedStoreId || 'all');
   const [employeeFilter, setEmployeeFilter] = useState<string>('all');
   const [leadSourceFilter, setLeadSourceFilter] = useState<string>('all');
+
+  // AI Executive Briefing State
+  const [aiSummary, setAiSummary] = useState<string | null>(null);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiTimestamp, setAiTimestamp] = useState<string | null>(null);
+  const [aiTraceRecords, setAiTraceRecords] = useState<any[]>([]);
+  const [copiedAi, setCopiedAi] = useState(false);
 
   // Sync internal storeFilter when top header changes selectedStoreId
   React.useEffect(() => {
@@ -327,6 +339,46 @@ export function DashboardView({
     setLeadSourceFilter('all');
   };
 
+  const handleGenerateAiSummary = async () => {
+    setAiLoading(true);
+    try {
+      const res = await fetch('/api/ai/dashboard-summary', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          storeFilter: effectiveStoreFilter,
+          user: {
+            uid: currentUser?.uid || 'guest',
+            email: currentUser?.email || 'unknown',
+            role: currentUser?.role || 'general_manager',
+            assignedStoreId: currentUser?.assignedStoreId,
+          },
+          context: {
+            currentTime: new Date().toISOString(),
+            leads: filteredLeads,
+            quotations: filteredQuotations,
+            bookings: filteredBookings,
+            payments: filteredPayments,
+            projects,
+            employees,
+            stores,
+            targets,
+          },
+        }),
+      });
+      const data = await res.json();
+      if (data.summary) {
+        setAiSummary(data.summary);
+        setAiTimestamp(new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }));
+        setAiTraceRecords(data.traceableRecords || []);
+      }
+    } catch (err) {
+      console.error('Failed to generate AI executive summary:', err);
+    } finally {
+      setAiLoading(false);
+    }
+  };
+
   const activeFiltersCount =
     (datePreset !== 'this_month' ? 1 : 0) +
     (storeFilter !== 'all' ? 1 : 0) +
@@ -548,6 +600,123 @@ export function DashboardView({
                 className="w-full px-3 py-1.5 text-xs bg-white border border-amber-300 rounded-lg focus:outline-hidden font-mono"
               />
             </div>
+          </div>
+        )}
+      </div>
+
+      {/* 1.5. GEMINI EXECUTIVE AI INTELLIGENCE SUMMARY */}
+      <div className="bg-gradient-to-r from-slate-900 via-[#0d162d] to-slate-900 rounded-2xl border border-slate-800 p-5 text-white shadow-md space-y-4">
+        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 pb-3 border-b border-slate-800">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-lg bg-amber-500/20 border border-amber-500/40 flex items-center justify-center">
+              <Sparkles className="w-4 h-4 text-amber-400" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h3 className="font-bold text-sm tracking-tight text-white">
+                  Gemini Executive Intelligence Briefing
+                </h3>
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-300 border border-amber-500/30">
+                  Traceable to Source Records
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-400 mt-0.5">
+                AI synthesis of live bookings, collections velocity, target gaps, and action alerts
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              onClick={handleGenerateAiSummary}
+              disabled={aiLoading}
+              className="px-4 py-2 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 disabled:opacity-50 text-slate-950 font-bold text-xs rounded-xl flex items-center gap-2 shadow-sm transition-all"
+            >
+              {aiLoading ? (
+                <>
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin text-slate-950" />
+                  <span>Synthesizing Records...</span>
+                </>
+              ) : (
+                <>
+                  <Sparkles className="w-3.5 h-3.5 text-slate-950" />
+                  <span>{aiSummary ? 'Refresh Executive Brief' : 'Generate Executive Brief'}</span>
+                </>
+              )}
+            </button>
+
+            <button
+              onClick={() => onNavigate('ai_assistant')}
+              className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 border border-slate-700 transition-all"
+              title="Open full conversational AI Assistant"
+            >
+              <span>Ask Questions</span>
+              <ExternalLink className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+
+        {/* AI Brief Content */}
+        {aiSummary ? (
+          <div className="space-y-3">
+            <div className="text-xs text-slate-200 leading-relaxed whitespace-pre-wrap font-sans bg-slate-950/60 p-4 rounded-xl border border-slate-800">
+              {aiSummary}
+            </div>
+
+            {/* Traceable Source Records Pills */}
+            {aiTraceRecords && aiTraceRecords.length > 0 && (
+              <div className="pt-2 border-t border-slate-800/80">
+                <div className="text-[10px] font-mono text-amber-400 uppercase tracking-wider mb-2">
+                  Traceable Source Records Cited in this Brief:
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {aiTraceRecords.map((rec, rIdx) => (
+                    <div
+                      key={rIdx}
+                      className="px-2.5 py-1.5 rounded-lg bg-slate-950/90 border border-slate-800 text-[11px] text-slate-300 flex items-center gap-2"
+                    >
+                      <span className="font-mono font-bold text-amber-300">{rec.reference}</span>
+                      <span className="text-slate-400 truncate max-w-[140px]">{rec.title}</span>
+                      <span className="text-[9px] px-1.5 py-0.5 rounded-sm bg-slate-850 text-slate-400 uppercase">
+                        {rec.type}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {aiTimestamp && (
+              <div className="flex items-center justify-between text-[10px] font-mono text-slate-500 pt-1">
+                <span>Verified Data Timestamp: {aiTimestamp} • Model: Gemini 3.8 Flash</span>
+                <button
+                  onClick={() => {
+                    navigator.clipboard.writeText(aiSummary);
+                    setCopiedAi(true);
+                    setTimeout(() => setCopiedAi(false), 2000);
+                  }}
+                  className="text-amber-400 hover:text-amber-300 flex items-center gap-1"
+                >
+                  {copiedAi ? (
+                    <>
+                      <Check className="w-3 h-3 text-emerald-400" />
+                      <span>Copied</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3 h-3" />
+                      <span>Copy Brief</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="p-4 bg-slate-950/40 rounded-xl border border-dashed border-slate-800 text-center">
+            <p className="text-xs text-slate-400">
+              Click <strong>&quot;Generate Executive Brief&quot;</strong> to let Gemini 3.8 Flash analyze current month bookings, collection rates, target variance, and flag urgent action items with verified citations.
+            </p>
           </div>
         )}
       </div>

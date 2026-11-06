@@ -145,46 +145,121 @@ export interface Lead {
   createdBy: string;
 }
 
+export interface CustomerPreference {
+  designStyle?: string; // e.g. Minimalist Italian, Modern Luxury, Contemporary, Neo-Classical
+  materialPreferences?: string[]; // e.g. HDHMR Acrylic, Fluted Glass, Quartz, Veneer
+  colorPalette?: string; // e.g. Champagne & Charcoal, Warm Walnut & Cream
+  appliancesBrand?: string; // e.g. Bosch, Miele, Häfele, Siemens
+  budgetEstimatePaise?: number;
+}
+
+export interface CommunicationConsent {
+  whatsapp: boolean;
+  email: boolean;
+  phoneCall: boolean;
+  sms: boolean;
+}
+
+export interface CustomerInteraction {
+  id: string;
+  date: string;
+  type: 'call' | 'visit' | 'quote' | 'design_meeting' | 'whatsapp' | 'email' | 'note';
+  summary: string;
+  performedBy: string;
+}
+
 export interface Customer {
   id: string;
+  customerId?: string; // e.g. EL-CUST-2026-0042
   name: string;
   phone: string;
+  alternatePhone?: string;
   email?: string;
   address: string;
   city: string;
   pinCode?: string;
+  projectLocation?: string;
+  propertyType?: PropertyType;
   storeId: string;
   leadId?: string;
+  preferences?: CustomerPreference;
+  communicationConsent?: CommunicationConsent;
   notes?: string;
+  interactionHistory?: CustomerInteraction[];
   createdAt: string;
   updatedAt: string;
   createdBy: string;
 }
 
+export interface SiteVisitMeasurement {
+  room: string; // e.g. Modular Kitchen, Master Wardrobe, Foyer
+  lengthMm?: number;
+  widthMm?: number;
+  heightMm?: number;
+  plumbingShaftOffset?: string;
+  electricalPointsVerified: boolean;
+  wallPlumbOk: boolean;
+  dampnessScanned: boolean;
+  observations: string;
+}
+
 export interface SiteVisit {
   id: string;
+  visitCode?: string; // e.g. SV-2026-0104
   leadId?: string;
+  customerId?: string;
   clientName: string;
   clientPhone?: string;
   siteAddress: string;
   visitDate: string;
   visitSlot: string;
-  assignedEngineer: string;
+  assignedStaffId?: string;
+  assignedStaffName?: string;
+  assignedRole?: 'designer' | 'sales_executive' | 'site_engineer';
+  assignedEngineer: string; // backwards compatibility
   storeId: string;
-  status: 'scheduled' | 'completed' | 'rescheduled' | 'cancelled';
-  checklistNotes?: string;
+  status: 'scheduled' | 'in_progress' | 'completed' | 'rescheduled' | 'cancelled';
+  outcome?: 'measurements_captured' | 'design_consultation_complete' | 'quote_requested' | 'rescheduled' | 'client_postponed' | string;
+  measurements?: SiteVisitMeasurement[];
   measurementsTaken: boolean;
+  checklistNotes?: string;
+  visitNotes?: string;
+  photoUrls?: string[];
+  nextAction?: string;
+  nextActionDueDate?: string;
+  googleCalendarSynced?: boolean;
+  googleCalendarEventId?: string;
   createdAt: string;
   updatedAt: string;
   createdBy: string;
 }
 
+export interface DesignRevision {
+  revisionNumber: number; // 1, 2, 3...
+  revisionLabel: string; // "Rev 1.0", "Rev 2.0"
+  roomOrArea: string;
+  designBrief: string;
+  designerId?: string;
+  designerName: string;
+  referenceImageUrls?: string[];
+  drawingUrls?: string[];
+  notes?: string;
+  customerFeedback?: string;
+  approvalStatus: 'draft' | 'in_review' | 'client_feedback_pending' | 'approved' | 'rejected' | 'revision_requested';
+  approvalDate?: string;
+  approvedBy?: string;
+  createdAt: string;
+}
+
 export interface DesignProject {
   id: string;
+  projectCode?: string; // e.g. DP-2026-004
   leadId?: string;
   customerId?: string;
   projectName: string;
   leadOrClientName: string;
+  roomOrArea: string;
+  designBrief?: string;
   storeId: string;
   designerId?: string;
   designerName: string;
@@ -196,8 +271,15 @@ export interface DesignProject {
     | 'client_signoff'
     | 'production_ready';
   version: string;
+  currentRevisionNumber: number;
+  revisions?: DesignRevision[];
+  referenceImageUrls?: string[];
+  drawingUrls?: string[];
   driveFolderUrl?: string;
   notes?: string;
+  customerFeedback?: string;
+  approvalStatus?: 'draft' | 'in_review' | 'client_feedback_pending' | 'approved' | 'rejected' | 'revision_requested';
+  approvalDate?: string;
   clientApproved: boolean;
   clientApprovedAt?: string;
   createdAt: string;
@@ -214,50 +296,93 @@ export interface BOQItem {
   unit: 'Sq.Ft' | 'R.Ft' | 'Units' | 'L.S' | 'Sets';
   quantity: number;
   ratePaise: number;
-  lineTotalPaise: number;
+  lineDiscountPct?: number;
+  taxablePaise?: number;
   gstRate: number;
+  gstPaise?: number;
+  lineTotalPaise: number;
 }
 
 export interface Quotation {
   id: string;
-  quoteNumber: string;
+  quoteNumber: string; // e.g. EL-QT-2026-0012
+  revisionNumber?: number; // 1, 2, 3...
+  parentQuoteId?: string; // Links multiple revisions
   leadId?: string;
   customerId?: string;
   clientName: string;
   clientPhone?: string;
   clientEmail?: string;
   propertyAddress?: string;
+  projectScope?: string;
   storeId: string;
+  salesOwnerId?: string;
+  salesOwnerName?: string;
   version: number;
   subtotalPaise: number;
-  discountPaise: number;
+  taxableSubtotalPaise?: number;
   discountPercentage: number;
+  discountPaise: number;
+  requestedDiscountPercentage?: number;
   discountApproved: boolean;
   discountApprover?: string;
+  discountApproverRole?: string;
+  discountApprovalDate?: string;
+  discountApprovalReason?: string;
   gstPaise: number;
   totalPaise: number;
-  status: 'draft' | 'pending_approval' | 'shared' | 'accepted' | 'rejected' | 'converted';
+  status: 'draft' | 'pending_approval' | 'approved' | 'shared' | 'accepted' | 'rejected' | 'converted';
+  rejectionReason?: string;
   itemsJson: string; // JSON string of BOQItem[]
   validUntil: string;
+  paymentTerms?: string;
+  termsAndConditions?: string;
   notes?: string;
+  sharedViaEmailAt?: string;
+  sharedViaWhatsAppAt?: string;
   createdAt: string;
   updatedAt: string;
   createdBy: string;
+}
+
+export interface BookingPaymentMilestone {
+  id: string;
+  name: string; // e.g. "Booking Advance (10%)", "Design & Production Freeze (40%)", "Factory Dispatch (40%)", "Site Installation & Handover (10%)"
+  percentage: number;
+  amountPaise: number;
+  dueDate: string;
+  paidAmountPaise: number;
+  status: 'pending' | 'partially_paid' | 'paid' | 'overdue';
 }
 
 export interface Booking {
   id: string;
   orderNumber: string;
   quotationId?: string;
+  quoteNumber?: string;
   customerId?: string;
   clientName: string;
+  clientPhone?: string;
+  clientEmail?: string;
   storeId: string;
+  storeName?: string;
+  salesOwnerId?: string;
+  salesOwnerName?: string;
+  assignedDesignerId?: string;
+  assignedDesignerName?: string;
+  assignedProjectManagerId?: string;
+  assignedProjectManagerName?: string;
+  orderValuePaise: number;
+  discountPaise: number;
+  taxPaise: number;
   totalContractPaise: number;
   advanceRequiredPaise: number;
   totalCollectedPaise: number;
   outstandingPaise: number;
+  milestoneSchedule?: BookingPaymentMilestone[];
   bookingDate: string;
   targetHandoverDate: string;
+  expectedCompletionDate?: string;
   status: 'confirmed' | 'design_in_progress' | 'production' | 'installation' | 'completed' | 'cancelled';
   notes?: string;
   createdAt: string;
@@ -266,22 +391,40 @@ export interface Booking {
 }
 
 export type PaymentMode = 'NEFT_RTGS' | 'UPI' | 'CREDIT_CARD' | 'DEBIT_CARD' | 'CHEQUE' | 'ADJUSTMENT';
+export type PaymentVerificationStatus = 'pending_verification' | 'verified' | 'rejected' | 'reversed';
 
 export interface Payment {
   id: string;
+  paymentId?: string;
   receiptNumber: string;
   bookingId: string;
+  orderNumber?: string;
+  projectId?: string;
+  projectCode?: string;
+  customerId?: string;
   clientName: string;
   storeId: string;
+  storeName?: string;
   amountPaise: number;
   paymentMode: PaymentMode;
   transactionRef: string;
-  milestone: '10_booking_advance' | '40_design_freeze' | '40_factory_dispatch' | '10_handover' | 'custom';
+  milestone: '10_booking_advance' | '40_design_freeze' | '40_factory_dispatch' | '10_handover' | 'custom' | string;
+  milestoneName?: string;
   invoiceNumber?: string;
+  receiptAttachmentUrl?: string;
   paymentDate: string;
   status: 'received' | 'cleared' | 'bounced' | 'adjusted';
+  verificationStatus: PaymentVerificationStatus;
+  verifiedBy?: string;
+  verifiedAt?: string;
+  rejectionReason?: string;
   isAdjustment?: boolean;
   adjustmentReason?: string;
+  reversedBy?: string;
+  reversalReason?: string;
+  reversedAt?: string;
+  originalPaymentId?: string;
+  enteredBy?: string;
   notes?: string;
   createdAt: string;
   updatedAt: string;
@@ -297,15 +440,63 @@ export type ProjectStage =
   | 'snagging'
   | 'handover_completed';
 
+export type MilestoneKey =
+  | 'design_approved'
+  | 'site_measurement_completed'
+  | 'material_ordered'
+  | 'production_started'
+  | 'production_completed'
+  | 'quality_check'
+  | 'dispatch'
+  | 'installation_started'
+  | 'installation_completed'
+  | 'snag_list'
+  | 'final_handover';
+
+export interface MilestoneComment {
+  id: string;
+  author: string;
+  text: string;
+  date: string;
+}
+
+export interface ProjectMilestone {
+  id: string;
+  milestoneKey: MilestoneKey;
+  stepNumber: number; // 1 through 11
+  title: string;
+  status: 'pending' | 'in_progress' | 'completed' | 'delayed';
+  ownerName: string;
+  ownerRole?: string;
+  dueDate: string;
+  completedAt?: string;
+  comments: MilestoneComment[];
+  photoUrls: string[];
+}
+
+export interface HandoverFeedback {
+  rating: number; // 1 to 5 stars
+  customerComments: string;
+  signedBy: string;
+  signedAt: string;
+  keysHandedOver: boolean;
+  warrantyCardIssued: boolean;
+  careGuideShared: boolean;
+}
+
 export interface Project {
   id: string;
   projectCode: string;
   bookingId: string;
+  orderNumber?: string;
   title: string;
   clientName: string;
+  clientPhone?: string;
   storeId: string;
+  storeName?: string;
   projectManager: string;
   siteSupervisor: string;
+  assignedDesigner?: string;
   currentStage: ProjectStage;
   progressPercentage: number;
   snagCount: number;
@@ -314,6 +505,10 @@ export interface Project {
   targetCompletionDate: string;
   actualCompletionDate?: string;
   status: 'on_track' | 'delayed' | 'critical' | 'completed';
+  milestones?: ProjectMilestone[];
+  handoverFeedback?: HandoverFeedback;
+  delayReason?: string;
+  notes?: string;
   createdAt: string;
   updatedAt: string;
   createdBy: string;
@@ -336,6 +531,20 @@ export interface Vendor {
   createdBy: string;
 }
 
+export interface PurchaseOrderItem {
+  id: string;
+  materialName: string;
+  category: string;
+  unit: string;
+  quantity: number;
+  unitCostPaise: number;
+  taxRate: number; // e.g. 18 for 18% GST
+  taxPaise: number;
+  lineTotalPaise: number;
+  receivedQuantity: number;
+  pendingQuantity: number;
+}
+
 export interface PurchaseOrder {
   id: string;
   poNumber: string;
@@ -343,12 +552,18 @@ export interface PurchaseOrder {
   vendorName: string;
   projectId?: string;
   projectCode?: string;
+  clientName?: string;
   storeId: string;
+  items?: PurchaseOrderItem[];
+  subtotalPaise?: number;
+  taxPaise?: number;
   amountPaise: number;
-  status: 'draft' | 'issued' | 'acknowledged' | 'dispatched' | 'received_at_site' | 'completed' | 'cancelled';
+  status: 'draft' | 'issued' | 'acknowledged' | 'partially_received' | 'received_at_site' | 'completed' | 'cancelled';
   orderDate: string;
   expectedDeliveryDate: string;
+  actualDeliveryDate?: string;
   itemsSummary: string;
+  deliveryNotes?: string;
   createdAt: string;
   updatedAt: string;
   createdBy: string;
@@ -412,15 +627,45 @@ export interface TargetAOP {
 
 export interface Expense {
   id: string;
+  expenseId?: string;
   title: string;
   storeId: string;
-  category: 'Showroom Rent' | 'Display Mockup' | 'Marketing & Ads' | 'Travel & Site Survey' | 'Utilities' | 'Staff Welfare' | 'Tools & Software' | 'Sample Kits' | 'Miscellaneous';
-  amountPaise: number;
+  storeName?: string;
+  projectId?: string;
+  projectCode?: string;
+  clientName?: string;
+  vendorId?: string;
+  vendorName?: string;
+  category:
+    | 'Showroom Rent'
+    | 'Display Mockup'
+    | 'Marketing & Ads'
+    | 'Travel & Site Survey'
+    | 'Utilities'
+    | 'Staff Welfare'
+    | 'Tools & Software'
+    | 'Sample Kits'
+    | 'Site Consumables'
+    | 'Miscellaneous';
   expenseDate: string;
+  taxableAmountPaise: number;
+  taxRate: number; // e.g. 18 for 18% GST
+  taxPaise: number;
+  amountPaise: number; // Gross total = taxable + tax
   paidTo: string;
-  paymentMode: string;
+  paymentMode: 'NEFT_RTGS' | 'UPI' | 'COMPANY_CARD' | 'PETTY_CASH' | 'CHEQUE' | string;
+  transactionRef?: string;
   invoiceRef?: string;
+  receiptAttachmentUrl?: string;
+  submittedBy: string;
+  submittedByName?: string;
   status: 'approved' | 'pending' | 'rejected';
+  approvedBy?: string;
+  approvedByName?: string;
+  approvedByRole?: string;
+  approvalDate?: string;
+  rejectionReason?: string;
+  requiresHigherApproval?: boolean;
   notes?: string;
   createdAt: string;
   updatedAt: string;

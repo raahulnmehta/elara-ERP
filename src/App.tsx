@@ -300,6 +300,11 @@ export default function App() {
                 customers={customers}
                 stores={stores}
                 bookings={bookings}
+                leads={leads}
+                siteVisits={siteVisits}
+                quotations={quotations}
+                projects={projects}
+                currentUser={currentUser}
                 selectedStoreId={selectedStoreId}
               />
             )}
@@ -309,6 +314,8 @@ export default function App() {
                 siteVisits={siteVisits}
                 stores={stores}
                 leads={leads}
+                employees={employees}
+                currentUser={currentUser}
                 selectedStoreId={selectedStoreId}
                 defaultLeadForVisit={pendingLeadForVisit}
                 onClearDefaultLead={() => setPendingLeadForVisit(null)}
@@ -319,6 +326,10 @@ export default function App() {
               <DesignView
                 designProjects={designProjects}
                 stores={stores}
+                leads={leads}
+                customers={customers}
+                employees={employees}
+                currentUser={currentUser}
                 selectedStoreId={selectedStoreId}
               />
             )}
@@ -328,6 +339,9 @@ export default function App() {
                 quotations={quotations}
                 stores={stores}
                 leads={leads}
+                customers={customers}
+                employees={employees}
+                currentUser={currentUser}
                 selectedStoreId={selectedStoreId}
                 onNavigateToBooking={() => setCurrentTab('bookings')}
               />
@@ -336,6 +350,8 @@ export default function App() {
             {currentTab === 'bookings' && (
               <BookingsView
                 bookings={bookings}
+                quotations={quotations}
+                employees={employees}
                 stores={stores}
                 selectedStoreId={selectedStoreId}
                 onRecordPaymentForBooking={handleRecordPaymentForBooking}
@@ -348,6 +364,7 @@ export default function App() {
                 payments={payments}
                 bookings={bookings}
                 stores={stores}
+                currentUser={currentUser}
                 selectedStoreId={selectedStoreId}
                 defaultSelectedBooking={pendingBookingForPayment}
                 onClearDefaultBooking={() => setPendingBookingForPayment(null)}
@@ -358,6 +375,7 @@ export default function App() {
               <ProjectsExecutionView
                 projects={projects}
                 stores={stores}
+                employees={employees}
                 selectedStoreId={selectedStoreId}
               />
             )}
@@ -405,6 +423,9 @@ export default function App() {
               <ExpensesView
                 expenses={expenses}
                 stores={stores}
+                projects={projects}
+                vendors={vendors}
+                currentUser={currentUser}
                 selectedStoreId={selectedStoreId}
               />
             )}
@@ -417,6 +438,12 @@ export default function App() {
                 payments={payments}
                 projects={projects}
                 expenses={expenses}
+                quotations={quotations}
+                employees={employees}
+                targets={targets}
+                purchaseOrders={purchaseOrders}
+                vendors={vendors}
+                currentUser={currentUser}
                 selectedStoreId={selectedStoreId}
               />
             )}
@@ -426,6 +453,9 @@ export default function App() {
                 leads={leads}
                 quotations={quotations}
                 bookings={bookings}
+                projects={projects}
+                customers={customers}
+                currentUser={currentUser}
               />
             )}
 
@@ -434,7 +464,14 @@ export default function App() {
                 leads={leads}
                 quotations={quotations}
                 bookings={bookings}
+                payments={payments}
+                projects={projects}
+                employees={employees}
                 stores={stores}
+                targets={targets}
+                expenses={expenses}
+                currentUser={currentUser}
+                selectedStoreId={selectedStoreId}
               />
             )}
 

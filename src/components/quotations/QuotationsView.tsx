@@ -12,17 +12,43 @@ import {
   ShieldAlert,
   Percent,
   Download,
+  Share2,
+  Send,
+  MessageSquare,
+  Mail,
+  Copy,
+  GitCompare,
+  GitBranch,
+  Check,
+  X,
+  FileCheck2,
+  FileX2,
+  Sparkles,
+  Building2,
+  User,
+  ShieldCheck,
 } from 'lucide-react';
-import { Quotation, Store, BOQItem, Booking, Lead } from '../../types/erp';
+import { Quotation, Store, BOQItem, Booking, Lead, Customer, Employee } from '../../types/erp';
+import { AppUser } from '../../types/auth';
 import { formatINR, formatCompactINR, formatDate, rupeesToPaise } from '../../utils/formatters';
 import { StatusBadge, Modal } from '../common/UIComponents';
-import { saveQuotation, convertQuotationToBooking, deleteRecord } from '../../services/erpDataService';
+import {
+  saveQuotation,
+  convertQuotationToBooking,
+  createQuotationRevision,
+  processDiscountApproval,
+  deleteRecord,
+  logIntegrationEvent,
+} from '../../services/erpDataService';
 import { auth } from '../../firebase/config';
 
 interface QuotationsViewProps {
   quotations: Quotation[];
   stores: Store[];
   leads: Lead[];
+  customers?: Customer[];
+  employees?: Employee[];
+  currentUser?: AppUser | null;
   selectedStoreId: string;
   onNavigateToBooking?: () => void;
 }
@@ -31,13 +57,34 @@ export function QuotationsView({
   quotations,
   stores,
   leads,
+  customers = [],
+  employees = [],
+  currentUser,
   selectedStoreId,
   onNavigateToBooking,
 }: QuotationsViewProps) {
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [viewTab, setViewTab] = useState<'all' | 'approvals'>('all');
   const [isBuilderOpen, setIsBuilderOpen] = useState(false);
   const [previewQuote, setPreviewQuote] = useState<Quotation | null>(null);
+
+  // Comparison State
+  const [isCompareModalOpen, setIsCompareModalOpen] = useState(false);
+  const [compareQuoteA, setCompareQuoteA] = useState<Quotation | null>(null);
+  const [compareQuoteB, setCompareQuoteB] = useState<Quotation | null>(null);
+
+  // Discount Approval Modal State
+  const [approvingQuote, setApprovingQuote] = useState<Quotation | null>(null);
+  const [approvalDecision, setApprovalDecision] = useState<'approve' | 'reject'>('approve');
+  const [approvalReason, setApprovalReason] = useState('');
+  const [isProcessingApproval, setIsProcessingApproval] = useState(false);
+
+  // Customer Decision Modal (Accept / Reject)
+  const [decisionQuote, setDecisionQuote] = useState<Quotation | null>(null);
+  const [customerDecision, setCustomerDecision] = useState<'accept' | 'reject'>('accept');
+  const [rejectionReasonInput, setRejectionReasonInput] = useState('');
+  const [isRecordingDecision, setIsRecordingDecision] = useState(false);
 
   // Convert to Booking Modal state
   const [convertingQuote, setConvertingQuote] = useState<Quotation | null>(null);
@@ -45,16 +92,31 @@ export function QuotationsView({
   const [handoverDate, setHandoverDate] = useState('');
   const [isConverting, setIsConverting] = useState(false);
 
+  // Sharing Notification State
+  const [sharingQuote, setSharingQuote] = useState<Quotation | null>(null);
+  const [shareChannel, setShareChannel] = useState<'whatsapp' | 'email'>('whatsapp');
+  const [isSharingDispatch, setIsSharingDispatch] = useState(false);
+
   // BOQ Form state
   const [clientName, setClientName] = useState('');
   const [clientPhone, setClientPhone] = useState('');
   const [clientEmail, setClientEmail] = useState('');
   const [propertyAddress, setPropertyAddress] = useState('');
+  const [projectScope, setProjectScope] = useState('Modular Kitchen & Master Wardrobes');
   const [storeId, setStoreId] = useState(selectedStoreId !== 'all' ? selectedStoreId : stores[0]?.id || '');
   const [leadId, setLeadId] = useState('');
+  const [customerId, setCustomerId] = useState('');
+  const [salesOwnerName, setSalesOwnerName] = useState(
+    currentUser?.displayName || 'Senior Sales Consultant'
+  );
   const [discountPercentage, setDiscountPercentage] = useState(5);
-  const [discountApprover, setDiscountApprover] = useState('');
   const [validDays, setValidDays] = useState(30);
+  const [paymentTerms, setPaymentTerms] = useState(
+    '10% Advance on Booking, 40% on 3D Design Freeze, 40% prior to Factory Production Dispatch, 10% post-installation handover.'
+  );
+  const [termsAndConditions, setTermsAndConditions] = useState(
+    '10-Year Comprehensive Warranty on Action TESA HDHMR Carcase. Lifetime warranty on Blum & Häfele motion hardware. 45 working days guaranteed handover from technical sign-off.'
+  );
 
   // BOQ Line items
   const [items, setItems] = useState<BOQItem[]>([
@@ -66,9 +128,12 @@ export function QuotationsView({
       dimensions: '14 R.Ft (Base) + 12 R.Ft (Wall)',
       unit: 'R.Ft',
       quantity: 14,
-      ratePaise: 240000, // ₹2,400 / R.Ft in paise
-      lineTotalPaise: 3360000, // ₹33,600
+      ratePaise: 240000,
+      lineDiscountPct: 0,
+      taxablePaise: 3360000,
       gstRate: 18,
+      gstPaise: 604800,
+      lineTotalPaise: 3964800,
     },
     {
       id: 'item_2',
@@ -78,9 +143,12 @@ export function QuotationsView({
       dimensions: 'Standard 600mm / 900mm width',
       unit: 'Sets',
       quantity: 3,
-      ratePaise: 950000, // ₹9,500 / set
-      lineTotalPaise: 2850000, // ₹28,500
+      ratePaise: 950000,
+      lineDiscountPct: 5,
+      taxablePaise: 2707500,
       gstRate: 18,
+      gstPaise: 487350,
+      lineTotalPaise: 3194850,
     },
     {
       id: 'item_3',
@@ -90,16 +158,22 @@ export function QuotationsView({
       dimensions: '9 Ft Width x 9.5 Ft Height',
       unit: 'Sq.Ft',
       quantity: 85,
-      ratePaise: 185000, // ₹1,850 / Sq.Ft
-      lineTotalPaise: 15725000, // ₹1,57,250
+      ratePaise: 185000,
+      lineDiscountPct: 0,
+      taxablePaise: 15725000,
       gstRate: 18,
+      gstPaise: 2830500,
+      lineTotalPaise: 18555500,
     },
   ]);
 
   const [serverCalculation, setServerCalculation] = useState<{
     subtotalPaise: number;
+    lineDiscountPaise: number;
+    taxableSubtotalPaise: number;
     discountPaise: number;
-    discountedSubtotalPaise: number;
+    totalDiscountPaise: number;
+    finalTaxablePaise: number;
     gstPaise: number;
     totalPaise: number;
     discountAudit: any;
@@ -108,13 +182,24 @@ export function QuotationsView({
   const [isValidating, setIsValidating] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
 
-  // Recalculate line totals
+  // Recalculate line totals locally then validate with server
   const updateItem = (index: number, field: keyof BOQItem, val: any) => {
     const updated = [...items];
     const item = { ...updated[index], [field]: val };
-    if (field === 'quantity' || field === 'ratePaise') {
-      item.lineTotalPaise = Math.round((item.quantity || 0) * (item.ratePaise || 0));
-    }
+
+    const qty = Math.max(0, Number(item.quantity) || 1);
+    const rate = Math.max(0, Number(item.ratePaise) || 0);
+    const gross = qty * rate;
+    const lineDisc = Math.min(100, Math.max(0, Number(item.lineDiscountPct) || 0));
+    const discPaise = Math.round((gross * lineDisc) / 100);
+    const taxable = gross - discPaise;
+    const gstRate = item.gstRate !== undefined ? Number(item.gstRate) : 18;
+    const gst = Math.round((taxable * gstRate) / 100);
+
+    item.taxablePaise = taxable;
+    item.gstPaise = gst;
+    item.lineTotalPaise = taxable + gst;
+
     updated[index] = item;
     setItems(updated);
   };
@@ -127,9 +212,12 @@ export function QuotationsView({
       materialSpec: 'Action TESA HDHMR / Merino Laminate finish',
       unit: 'Sq.Ft',
       quantity: 1,
-      ratePaise: 150000, // ₹1,500
-      lineTotalPaise: 150000,
+      ratePaise: 150000,
+      lineDiscountPct: 0,
+      taxablePaise: 150000,
       gstRate: 18,
+      gstPaise: 27000,
+      lineTotalPaise: 177000,
     };
     setItems([...items, newItem]);
   };
@@ -146,6 +234,7 @@ export function QuotationsView({
   const validateWithServer = async () => {
     setIsValidating(true);
     try {
+      const userRole = currentUser?.role || 'sales_executive';
       const res = await fetch('/api/validate-calculation', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -153,16 +242,15 @@ export function QuotationsView({
           items,
           discountPercentage,
           defaultGstRate: 18,
+          userRole,
         }),
       });
       const data = await res.json();
       if (data.success) {
         setServerCalculation(data);
-      } else {
-        alert(data.error || 'Server validation failed');
       }
     } catch (err: any) {
-      alert(`Calculation API Error: ${err.message}`);
+      console.warn('Calculation validation warning:', err.message);
     } finally {
       setIsValidating(false);
     }
@@ -176,6 +264,7 @@ export function QuotationsView({
       setPropertyAddress(existingLead.propertyLocation || '');
       setStoreId(existingLead.storeId);
       setLeadId(existingLead.id);
+      setProjectScope(existingLead.projectType || 'Modular Kitchen & Wardrobes');
     } else {
       setClientName('');
       setClientPhone('');
@@ -183,30 +272,33 @@ export function QuotationsView({
       setPropertyAddress('');
       setStoreId(selectedStoreId !== 'all' ? selectedStoreId : stores[0]?.id || '');
       setLeadId('');
+      setCustomerId('');
+      setProjectScope('Modular Kitchen & Wardrobes');
     }
     setDiscountPercentage(5);
-    setDiscountApprover('');
     setIsBuilderOpen(true);
-    setTimeout(validateWithServer, 100);
+    setTimeout(validateWithServer, 50);
   };
 
+  // Save Quotation with Discount Role Verification
   const handleSaveQuotation = async () => {
     if (!clientName.trim() || !storeId) {
       alert('Client Name and Experience Centre are required.');
       return;
     }
-    if (discountPercentage > 8 && !discountApprover.trim()) {
-      alert('Discounts exceeding 8% require Store Manager / Director Authorization Name.');
-      return;
-    }
 
     setIsSaving(true);
     try {
-      // Run validation once more to ensure accurate paise
+      const userRole = currentUser?.role || 'sales_executive';
       const res = await fetch('/api/validate-calculation', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ items, discountPercentage, defaultGstRate: 18 }),
+        body: JSON.stringify({
+          items,
+          discountPercentage,
+          defaultGstRate: 18,
+          userRole,
+        }),
       });
       const calcData = await res.json();
 
@@ -215,26 +307,41 @@ export function QuotationsView({
       const userEmail = auth.currentUser?.email || 'admin@elaraliving.in';
       const quoteNumber = `EL-QT-${now.getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
 
+      // Strict Rule Check: If user cannot self-approve, status MUST be 'pending_approval'
+      const canSelfApprove = calcData.discountAudit?.canSelfApprove ?? (discountPercentage <= 5);
+      const quoteStatus: Quotation['status'] = canSelfApprove ? 'shared' : 'pending_approval';
+
       const quotation: Quotation = {
         id: `quote_${Date.now()}`,
         quoteNumber,
+        version: 1,
+        revisionNumber: 1,
         leadId: leadId || undefined,
+        customerId: customerId || undefined,
         clientName: clientName.trim(),
         clientPhone: clientPhone.trim() || undefined,
         clientEmail: clientEmail.trim() || undefined,
         propertyAddress: propertyAddress.trim() || undefined,
+        projectScope,
         storeId,
-        version: 1,
+        salesOwnerId: currentUser?.uid,
+        salesOwnerName: salesOwnerName.trim(),
         subtotalPaise: calcData.subtotalPaise,
-        discountPaise: calcData.discountPaise,
+        taxableSubtotalPaise: calcData.finalTaxablePaise,
         discountPercentage,
-        discountApproved: discountPercentage <= 8 || Boolean(discountApprover),
-        discountApprover: discountApprover.trim() || undefined,
+        discountPaise: calcData.discountPaise,
+        requestedDiscountPercentage: discountPercentage,
+        discountApproved: canSelfApprove,
+        discountApprover: canSelfApprove ? currentUser?.displayName || userEmail : undefined,
+        discountApproverRole: canSelfApprove ? userRole : undefined,
+        discountApprovalDate: canSelfApprove ? now.toISOString() : undefined,
         gstPaise: calcData.gstPaise,
         totalPaise: calcData.totalPaise,
-        status: 'shared',
+        status: quoteStatus,
         itemsJson: JSON.stringify(items),
         validUntil,
+        paymentTerms,
+        termsAndConditions,
         notes: `Prepared with standard 18% GST. Valid for ${validDays} days from generation date.`,
         createdAt: now.toISOString(),
         updatedAt: now.toISOString(),
@@ -244,10 +351,157 @@ export function QuotationsView({
       await saveQuotation(quotation, true);
       setIsBuilderOpen(false);
       setPreviewQuote(quotation);
+
+      if (!canSelfApprove) {
+        alert(
+          `Discount Policy Notice: The requested discount of ${discountPercentage}% exceeds your authorized limit (${calcData.discountAudit?.authorizedLimitPct || 5}%). This quotation has been routed to the Approval Queue for ${calcData.discountAudit?.requiredApproverRole || 'Manager'} authorization.`
+        );
+      }
     } catch (err: any) {
       alert(`Error saving quotation: ${err.message}`);
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  // Branch Quotation Revision (v1 -> v2)
+  const handleCreateRevision = async (quote: Quotation) => {
+    if (confirm(`Create revision for quotation ${quote.quoteNumber}? This will preserve ${quote.quoteNumber} and initialize a new revision.`)) {
+      try {
+        const userEmail = auth.currentUser?.email || 'sales@elaraliving.in';
+        const revision = await createQuotationRevision(quote, userEmail);
+        alert(`Success! Created revision ${revision.quoteNumber}. You can now customize line items.`);
+      } catch (err: any) {
+        alert(err.message);
+      }
+    }
+  };
+
+  // Process Manager Discount Approval / Rejection
+  const handleProcessApproval = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!approvingQuote || !approvalReason.trim()) return;
+
+    // Strict Enforcement: A sales employee cannot approve their own discount
+    const userRole = currentUser?.role || 'sales_executive';
+    if (userRole === 'sales_executive' || userRole === 'interior_designer') {
+      alert('Access Denied: Sales executives cannot approve commercial discount requests.');
+      return;
+    }
+
+    setIsProcessingApproval(true);
+    try {
+      const approverEmail = auth.currentUser?.email || 'manager@elaraliving.in';
+      const approverName = currentUser?.displayName || 'Store Manager';
+
+      await processDiscountApproval(
+        approvingQuote.id,
+        approvalDecision === 'approve',
+        approverEmail,
+        userRole,
+        approverName,
+        approvalReason.trim()
+      );
+
+      setApprovingQuote(null);
+      alert(
+        approvalDecision === 'approve'
+          ? `Discount approved! Quotation ${approvingQuote.quoteNumber} is now approved and ready to share.`
+          : `Quotation discount request has been rejected with documented reason.`
+      );
+    } catch (err: any) {
+      alert(`Approval processing error: ${err.message}`);
+    } finally {
+      setIsProcessingApproval(false);
+    }
+  };
+
+  // Record Customer Acceptance or Rejection
+  const handleRecordCustomerDecision = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!decisionQuote) return;
+
+    setIsRecordingDecision(true);
+    try {
+      const now = new Date().toISOString();
+      if (customerDecision === 'accept') {
+        const updated: Quotation = {
+          ...decisionQuote,
+          status: 'accepted',
+          updatedAt: now,
+        };
+        await saveQuotation(updated, false);
+        setDecisionQuote(null);
+        alert(`Quotation ${decisionQuote.quoteNumber} accepted by customer! Ready for contract & booking conversion.`);
+      } else {
+        if (!rejectionReasonInput.trim()) {
+          alert('Please enter a rejection reason.');
+          return;
+        }
+        const updated: Quotation = {
+          ...decisionQuote,
+          status: 'rejected',
+          rejectionReason: rejectionReasonInput.trim(),
+          updatedAt: now,
+        };
+        await saveQuotation(updated, false);
+        setDecisionQuote(null);
+        alert(`Quotation ${decisionQuote.quoteNumber} marked as rejected.`);
+      }
+    } catch (err: any) {
+      alert(err.message);
+    } finally {
+      setIsRecordingDecision(false);
+    }
+  };
+
+  // Dispatch Share Notification via WhatsApp or Email
+  const handleDispatchShare = async () => {
+    if (!sharingQuote) return;
+    setIsSharingDispatch(true);
+    try {
+      const now = new Date().toISOString();
+      if (shareChannel === 'whatsapp') {
+        const phone = sharingQuote.clientPhone || '+919886011223';
+        const msgText = encodeURIComponent(
+          `Namaste ${sharingQuote.clientName}, your official Elara Living luxury interior quotation (${sharingQuote.quoteNumber}) of ${formatINR(sharingQuote.totalPaise)} is ready. View details: https://elaraliving-erp.vercel.app`
+        );
+        window.open(`https://wa.me/${phone.replace(/[^0-9]/g, '')}?text=${msgText}`, '_blank');
+
+        await logIntegrationEvent(
+          'whatsapp',
+          'SENT',
+          `Dispatched Quotation ${sharingQuote.quoteNumber} summary to ${sharingQuote.clientName}`,
+          phone
+        );
+
+        const updated = { ...sharingQuote, status: sharingQuote.status === 'draft' ? 'shared' as const : sharingQuote.status, sharedViaWhatsAppAt: now };
+        await saveQuotation(updated, false);
+      } else {
+        // Email Dispatch
+        const res = await fetch('/api/integrations/sync', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            service: 'gmail',
+            payload: {
+              recipientEmail: sharingQuote.clientEmail || 'client@elaraliving.in',
+              subject: `Official Elara Living Architectural Proposal - ${sharingQuote.quoteNumber}`,
+            },
+          }),
+        });
+        const data = await res.json();
+        if (data.success) {
+          const updated = { ...sharingQuote, status: sharingQuote.status === 'draft' ? 'shared' as const : sharingQuote.status, sharedViaEmailAt: now };
+          await saveQuotation(updated, false);
+          alert(`Official email proposal dispatched via Google Workspace Mail Relay to ${sharingQuote.clientEmail}!`);
+        }
+      }
+      setSharingQuote(null);
+    } catch (err: any) {
+      alert(`Dispatch error: ${err.message}`);
+    } finally {
+      setIsSharingDispatch(false);
     }
   };
 
@@ -273,8 +527,12 @@ export function QuotationsView({
     }
   };
 
+  // Filter List
+  const pendingApprovalsCount = quotations.filter((q) => q.status === 'pending_approval').length;
+
   const filtered = quotations.filter((q) => {
     if (selectedStoreId !== 'all' && q.storeId !== selectedStoreId) return false;
+    if (viewTab === 'approvals' && q.status !== 'pending_approval') return false;
     if (statusFilter !== 'all' && q.status !== statusFilter) return false;
     if (searchTerm) {
       const term = searchTerm.toLowerCase();
@@ -287,10 +545,31 @@ export function QuotationsView({
 
   return (
     <div className="space-y-4">
-      {/* Top Bar */}
+      {/* Top Bar with Approval Queue Tabs */}
       <div className="bg-white p-4 rounded-xl border border-slate-200/90 shadow-xs flex flex-col sm:flex-row items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
-          <div className="relative min-w-[220px]">
+          {/* View Mode Tabs */}
+          <div className="flex bg-slate-100 p-0.5 rounded-lg border border-slate-200 text-xs font-semibold">
+            <button
+              onClick={() => setViewTab('all')}
+              className={`px-3 py-1 rounded-md transition-colors cursor-pointer ${viewTab === 'all' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'}`}
+            >
+              All Proposals
+            </button>
+            <button
+              onClick={() => setViewTab('approvals')}
+              className={`px-3 py-1 rounded-md transition-colors flex items-center gap-1.5 cursor-pointer ${viewTab === 'approvals' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'}`}
+            >
+              <span>Discount Approvals</span>
+              {pendingApprovalsCount > 0 && (
+                <span className="px-1.5 py-0.2 bg-amber-500 text-slate-950 rounded-full text-[10px] font-bold">
+                  {pendingApprovalsCount}
+                </span>
+              )}
+            </button>
+          </div>
+
+          <div className="relative min-w-[200px]">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
@@ -307,8 +586,10 @@ export function QuotationsView({
             aria-label="Filter quotations by status"
             className="text-xs bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 focus:outline-hidden text-slate-700"
           >
-            <option value="all">All Quotations</option>
+            <option value="all">All Statuses</option>
             <option value="draft">Draft</option>
+            <option value="pending_approval">Pending Approval</option>
+            <option value="approved">Discount Approved</option>
             <option value="shared">Shared with Client</option>
             <option value="accepted">Client Accepted</option>
             <option value="converted">Converted to Booking</option>
@@ -316,13 +597,31 @@ export function QuotationsView({
           </select>
         </div>
 
-        <button
-          onClick={() => openBuilder()}
-          className="w-full sm:w-auto flex items-center justify-center gap-1.5 px-4 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs rounded-lg transition-colors shadow-xs"
-        >
-          <Plus className="w-4 h-4" />
-          <span>New Quotation & BOQ</span>
-        </button>
+        <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
+          <button
+            onClick={() => {
+              if (quotations.length < 2) {
+                alert('At least two quotations are required for comparison.');
+                return;
+              }
+              setCompareQuoteA(quotations[0]);
+              setCompareQuoteB(quotations[1]);
+              setIsCompareModalOpen(true);
+            }}
+            className="flex items-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold text-xs rounded-lg transition-colors cursor-pointer"
+          >
+            <GitCompare className="w-4 h-4 text-slate-600" />
+            <span className="hidden sm:inline">Compare Revisions</span>
+          </button>
+
+          <button
+            onClick={() => openBuilder()}
+            className="flex items-center gap-1.5 px-4 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs rounded-lg transition-colors shadow-xs cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            <span>New Quotation &amp; BOQ</span>
+          </button>
+        </div>
       </div>
 
       {/* Quotations List */}
@@ -331,13 +630,13 @@ export function QuotationsView({
           <table className="w-full text-left text-xs text-slate-700 border-collapse">
             <thead className="bg-slate-50/90 text-slate-500 border-b border-slate-200 text-[11px] uppercase tracking-wider font-semibold">
               <tr>
-                <th className="py-3 px-4">Quote #</th>
-                <th className="py-3 px-4">Client</th>
-                <th className="py-3 px-4">Subtotal (INR)</th>
+                <th className="py-3 px-4">Quote # &amp; Rev</th>
+                <th className="py-3 px-4">Client &amp; Scope</th>
+                <th className="py-3 px-4">Gross Subtotal</th>
+                <th className="py-3 px-4">Discount</th>
                 <th className="py-3 px-4">GST (18%)</th>
-                <th className="py-3 px-4">Total Value</th>
+                <th className="py-3 px-4">Total Contract</th>
                 <th className="py-3 px-4">Status</th>
-                <th className="py-3 px-4">Valid Until</th>
                 <th className="py-3 px-4 text-right">Actions</th>
               </tr>
             </thead>
@@ -345,76 +644,437 @@ export function QuotationsView({
               {filtered.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="py-12 text-center text-slate-400">
-                    No quotations generated yet. Click &quot;New Quotation &amp; BOQ&quot; to build an architectural estimate.
+                    No quotations matching current filters. Click &quot;New Quotation &amp; BOQ&quot; to build an architectural estimate.
                   </td>
                 </tr>
               ) : (
-                filtered.map((quote) => (
-                  <tr key={quote.id} className="hover:bg-slate-50/80 transition-colors">
-                    <td className="py-3 px-4 font-mono font-bold text-slate-900">
-                      {quote.quoteNumber}
-                    </td>
-                    <td className="py-3 px-4">
-                      <div className="font-semibold text-slate-900">{quote.clientName}</div>
-                      {quote.clientPhone && <div className="text-[11px] text-slate-400">{quote.clientPhone}</div>}
-                    </td>
-                    <td className="py-3 px-4 font-mono text-slate-700">
-                      {formatINR(quote.subtotalPaise)}
-                      {quote.discountPercentage > 0 && (
-                        <span className="block text-[10px] text-emerald-600 font-sans">
-                          -{quote.discountPercentage}% disc
-                        </span>
-                      )}
-                    </td>
-                    <td className="py-3 px-4 font-mono text-slate-500">
-                      {formatINR(quote.gstPaise)}
-                    </td>
-                    <td className="py-3 px-4 font-mono font-bold text-slate-950 text-sm">
-                      {formatINR(quote.totalPaise)}
-                    </td>
-                    <td className="py-3 px-4">
-                      <StatusBadge status={quote.status} />
-                    </td>
-                    <td className="py-3 px-4 text-slate-500 font-mono text-[11px]">
-                      {formatDate(quote.validUntil)}
-                    </td>
-                    <td className="py-3 px-4 text-right">
-                      <div className="flex items-center justify-end gap-1.5">
-                        {/* Preview / Print */}
-                        <button
-                          onClick={() => setPreviewQuote(quote)}
-                          title="Print / View PDF Proposal"
-                          aria-label={`Print or view PDF proposal for ${quote.quoteNumber}`}
-                          className="p-1.5 text-slate-600 hover:bg-slate-100 rounded-md transition-colors"
-                        >
-                          <Printer className="w-3.5 h-3.5" />
-                        </button>
+                filtered.map((quote) => {
+                  const isManager = currentUser?.role === 'store_manager' || currentUser?.role === 'super_admin' || currentUser?.role === 'general_manager';
 
-                        {/* Convert to Booking */}
-                        {quote.status !== 'converted' && (
+                  return (
+                    <tr key={quote.id} className="hover:bg-slate-50/80 transition-colors">
+                      <td className="py-3 px-4 font-mono">
+                        <div className="font-bold text-slate-900">{quote.quoteNumber}</div>
+                        <div className="text-[10px] text-slate-500">Rev v{quote.version || 1}.0</div>
+                      </td>
+                      <td className="py-3 px-4">
+                        <div className="font-semibold text-slate-900">{quote.clientName}</div>
+                        <div className="text-[11px] text-slate-500 truncate max-w-[180px]">
+                          {quote.projectScope || 'Modular Interior'}
+                        </div>
+                      </td>
+                      <td className="py-3 px-4 font-mono text-slate-700">
+                        {formatINR(quote.subtotalPaise)}
+                      </td>
+                      <td className="py-3 px-4 font-mono">
+                        {quote.discountPercentage > 0 ? (
+                          <div>
+                            <span className="text-emerald-700 font-bold">-{quote.discountPercentage}%</span>
+                            <span className="text-[10px] text-slate-400 block">({formatINR(quote.discountPaise)})</span>
+                          </div>
+                        ) : (
+                          <span className="text-slate-400">0%</span>
+                        )}
+                      </td>
+                      <td className="py-3 px-4 font-mono text-slate-500">
+                        {formatINR(quote.gstPaise)}
+                      </td>
+                      <td className="py-3 px-4 font-mono font-bold text-slate-950 text-sm">
+                        {formatINR(quote.totalPaise)}
+                      </td>
+                      <td className="py-3 px-4">
+                        <StatusBadge status={quote.status} />
+                      </td>
+                      <td className="py-3 px-4 text-right">
+                        <div className="flex items-center justify-end gap-1">
+                          {/* Manager Approval Button */}
+                          {quote.status === 'pending_approval' && isManager && (
+                            <button
+                              onClick={() => {
+                                setApprovingQuote(quote);
+                                setApprovalDecision('approve');
+                                setApprovalReason('Commercial feasibility approved per margin guidelines.');
+                              }}
+                              className="px-2 py-1 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-[11px] rounded transition-colors cursor-pointer"
+                              title="Review & Authorize Discount"
+                            >
+                              Authorize
+                            </button>
+                          )}
+
+                          {/* Share via WhatsApp/Email */}
                           <button
                             onClick={() => {
-                              setConvertingQuote(quote);
-                              setAdvanceRupees(String(Math.round(quote.totalPaise * 0.1 / 100))); // 10% default
-                              setHandoverDate(new Date(Date.now() + 45 * 24 * 60 * 60 * 1000).toISOString().split('T')[0]);
+                              setSharingQuote(quote);
+                              setShareChannel('whatsapp');
                             }}
-                            title="Convert to Confirmed Order"
-                            aria-label={`Convert quotation ${quote.quoteNumber} to confirmed order`}
-                            className="flex items-center gap-1 px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white font-medium rounded-md text-[11px] transition-colors"
+                            title="Share with Customer"
+                            className="p-1.5 text-slate-600 hover:bg-slate-100 rounded transition-colors cursor-pointer"
                           >
-                            <span>Convert</span>
-                            <ArrowRight className="w-3 h-3" />
+                            <Share2 className="w-3.5 h-3.5 text-emerald-600" />
                           </button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))
+
+                          {/* Print / View Proposal */}
+                          <button
+                            onClick={() => setPreviewQuote(quote)}
+                            title="Print / View PDF Proposal"
+                            className="p-1.5 text-slate-600 hover:bg-slate-100 rounded transition-colors cursor-pointer"
+                          >
+                            <Printer className="w-3.5 h-3.5" />
+                          </button>
+
+                          {/* Branch Revision */}
+                          <button
+                            onClick={() => handleCreateRevision(quote)}
+                            title="Create New Revision (v2, v3...)"
+                            className="p-1.5 text-slate-600 hover:bg-slate-100 rounded transition-colors cursor-pointer"
+                          >
+                            <GitBranch className="w-3.5 h-3.5" />
+                          </button>
+
+                          {/* Customer Decision (Accept / Reject) */}
+                          {quote.status !== 'converted' && quote.status !== 'rejected' && (
+                            <button
+                              onClick={() => {
+                                setDecisionQuote(quote);
+                                setCustomerDecision('accept');
+                                setRejectionReasonInput('');
+                              }}
+                              title="Customer Acceptance Status"
+                              className="p-1.5 text-slate-600 hover:bg-slate-100 rounded transition-colors cursor-pointer"
+                            >
+                              <FileCheck2 className="w-3.5 h-3.5 text-blue-600" />
+                            </button>
+                          )}
+
+                          {/* Convert to Booking */}
+                          {quote.status !== 'converted' && quote.status !== 'rejected' && (
+                            <button
+                              onClick={() => {
+                                setConvertingQuote(quote);
+                                setAdvanceRupees(String(Math.round((quote.totalPaise * 0.1) / 100)));
+                                setHandoverDate(new Date(Date.now() + 45 * 24 * 60 * 60 * 1000).toISOString().split('T')[0]);
+                              }}
+                              title="Convert to Confirmed Order"
+                              className="flex items-center gap-1 px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white font-medium rounded text-[11px] transition-colors cursor-pointer"
+                            >
+                              <span>Convert</span>
+                              <ArrowRight className="w-3 h-3" />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
         </div>
       </div>
+
+      {/* Quotation Comparison Modal */}
+      {isCompareModalOpen && compareQuoteA && compareQuoteB && (
+        <Modal
+          isOpen={isCompareModalOpen}
+          onClose={() => setIsCompareModalOpen(false)}
+          title="Architectural Quotation & Revision Comparison"
+          subtitle="Side-by-side diff of line items, discounts, taxable value and final contract total."
+          maxWidth="max-w-4xl"
+        >
+          <div className="space-y-4 text-xs text-slate-700">
+            {/* Selector Headers */}
+            <div className="grid grid-cols-2 gap-4">
+              <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">Proposal A:</label>
+                <select
+                  value={compareQuoteA.id}
+                  onChange={(e) => {
+                    const match = quotations.find((q) => q.id === e.target.value);
+                    if (match) setCompareQuoteA(match);
+                  }}
+                  className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg font-mono text-xs"
+                >
+                  {quotations.map((q) => (
+                    <option key={q.id} value={q.id}>
+                      {q.quoteNumber} - {q.clientName} (v{q.version})
+                    </option>
+                  ))}
+                </select>
+                <div className="mt-2 text-xs space-y-1 font-mono">
+                  <div>Subtotal: {formatINR(compareQuoteA.subtotalPaise)}</div>
+                  <div className="text-emerald-700">Discount: -{compareQuoteA.discountPercentage}%</div>
+                  <div>GST: {formatINR(compareQuoteA.gstPaise)}</div>
+                  <div className="font-bold text-slate-900 text-sm pt-1 border-t border-slate-200">
+                    Total: {formatINR(compareQuoteA.totalPaise)}
+                  </div>
+                </div>
+              </div>
+
+              <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">Proposal B:</label>
+                <select
+                  value={compareQuoteB.id}
+                  onChange={(e) => {
+                    const match = quotations.find((q) => q.id === e.target.value);
+                    if (match) setCompareQuoteB(match);
+                  }}
+                  className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg font-mono text-xs"
+                >
+                  {quotations.map((q) => (
+                    <option key={q.id} value={q.id}>
+                      {q.quoteNumber} - {q.clientName} (v{q.version})
+                    </option>
+                  ))}
+                </select>
+                <div className="mt-2 text-xs space-y-1 font-mono">
+                  <div>Subtotal: {formatINR(compareQuoteB.subtotalPaise)}</div>
+                  <div className="text-emerald-700">Discount: -{compareQuoteB.discountPercentage}%</div>
+                  <div>GST: {formatINR(compareQuoteB.gstPaise)}</div>
+                  <div className="font-bold text-slate-900 text-sm pt-1 border-t border-slate-200">
+                    Total: {formatINR(compareQuoteB.totalPaise)}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Delta Analysis Card */}
+            <div className="p-3 bg-amber-50 rounded-xl border border-amber-200 flex items-center justify-between font-mono text-xs">
+              <div>
+                <span className="font-bold text-amber-900 block">Variance (B vs A):</span>
+                <span className="text-slate-600">Contract Difference:</span>
+              </div>
+              <div className="text-right">
+                <span className={`text-base font-bold ${compareQuoteB.totalPaise - compareQuoteA.totalPaise >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                  {compareQuoteB.totalPaise - compareQuoteA.totalPaise >= 0 ? '+' : ''}
+                  {formatINR(compareQuoteB.totalPaise - compareQuoteA.totalPaise)}
+                </span>
+                <span className="text-[10px] text-slate-500 block">
+                  Discount Delta: {compareQuoteB.discountPercentage - compareQuoteA.discountPercentage}%
+                </span>
+              </div>
+            </div>
+
+            <div className="flex justify-end pt-2 border-t border-slate-200">
+              <button
+                onClick={() => setIsCompareModalOpen(false)}
+                className="px-4 py-2 bg-slate-900 text-white rounded-lg text-xs font-bold hover:bg-slate-800 cursor-pointer"
+              >
+                Close Comparison
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {/* Discount Authorization Modal */}
+      {approvingQuote && (
+        <Modal
+          isOpen={Boolean(approvingQuote)}
+          onClose={() => setApprovingQuote(null)}
+          title={`Commercial Discount Authorization - ${approvingQuote.quoteNumber}`}
+          subtitle={`Requested by sales consultant for ${approvingQuote.clientName}`}
+        >
+          <form onSubmit={handleProcessApproval} className="space-y-4 text-xs">
+            <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 space-y-1 font-mono text-xs">
+              <div className="flex justify-between">
+                <span className="text-slate-500">Gross Subtotal:</span>
+                <span className="font-bold text-slate-900">{formatINR(approvingQuote.subtotalPaise)}</span>
+              </div>
+              <div className="flex justify-between text-amber-800 font-bold">
+                <span>Requested Discount:</span>
+                <span>{approvingQuote.discountPercentage}% ({formatINR(approvingQuote.discountPaise)})</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Effective Contract Value:</span>
+                <span className="font-bold text-slate-950">{formatINR(approvingQuote.totalPaise)}</span>
+              </div>
+            </div>
+
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">Authorization Decision *</label>
+              <div className="grid grid-cols-2 gap-3">
+                <label className={`p-2.5 rounded-lg border text-center font-bold cursor-pointer ${approvalDecision === 'approve' ? 'bg-emerald-50 border-emerald-500 text-emerald-800' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
+                  <input
+                    type="radio"
+                    name="decision"
+                    className="sr-only"
+                    checked={approvalDecision === 'approve'}
+                    onChange={() => setApprovalDecision('approve')}
+                  />
+                  <span>Authorize Discount</span>
+                </label>
+                <label className={`p-2.5 rounded-lg border text-center font-bold cursor-pointer ${approvalDecision === 'reject' ? 'bg-rose-50 border-rose-500 text-rose-800' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
+                  <input
+                    type="radio"
+                    name="decision"
+                    className="sr-only"
+                    checked={approvalDecision === 'reject'}
+                    onChange={() => setApprovalDecision('reject')}
+                  />
+                  <span>Reject Discount</span>
+                </label>
+              </div>
+            </div>
+
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">
+                Approver Documented Rationale / Commercial Notes *
+              </label>
+              <textarea
+                required
+                rows={3}
+                value={approvalReason}
+                onChange={(e) => setApprovalReason(e.target.value)}
+                placeholder="Approved per luxury turnkey project margin threshold..."
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-xs"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200">
+              <button
+                type="button"
+                onClick={() => setApprovingQuote(null)}
+                className="px-4 py-2 border border-slate-300 rounded-lg text-slate-700 text-xs hover:bg-slate-50 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={isProcessingApproval}
+                className={`px-5 py-2 text-white font-bold text-xs rounded-lg transition-colors cursor-pointer ${approvalDecision === 'approve' ? 'bg-emerald-600 hover:bg-emerald-500' : 'bg-rose-600 hover:bg-rose-500'}`}
+              >
+                {isProcessingApproval ? 'Recording Decision...' : approvalDecision === 'approve' ? 'Sign & Authorize' : 'Confirm Rejection'}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {/* Share Proposal Modal (WhatsApp / Email) */}
+      {sharingQuote && (
+        <Modal
+          isOpen={Boolean(sharingQuote)}
+          onClose={() => setSharingQuote(null)}
+          title={`Share Proposal - ${sharingQuote.quoteNumber}`}
+          subtitle={`Deliver official architectural quotation to ${sharingQuote.clientName}`}
+        >
+          <div className="space-y-4 text-xs">
+            <div className="grid grid-cols-2 gap-3">
+              <button
+                onClick={() => setShareChannel('whatsapp')}
+                className={`p-3 rounded-xl border flex flex-col items-center gap-1.5 transition-colors cursor-pointer ${shareChannel === 'whatsapp' ? 'bg-emerald-50 border-emerald-500 text-emerald-900 font-bold' : 'bg-slate-50 border-slate-200 text-slate-600'}`}
+              >
+                <MessageSquare className="w-5 h-5 text-emerald-600" />
+                <span>WhatsApp Dispatch</span>
+              </button>
+              <button
+                onClick={() => setShareChannel('email')}
+                className={`p-3 rounded-xl border flex flex-col items-center gap-1.5 transition-colors cursor-pointer ${shareChannel === 'email' ? 'bg-blue-50 border-blue-500 text-blue-900 font-bold' : 'bg-slate-50 border-slate-200 text-slate-600'}`}
+              >
+                <Mail className="w-5 h-5 text-blue-600" />
+                <span>Official Email Proposal</span>
+              </button>
+            </div>
+
+            <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 text-[11px] space-y-1">
+              <div>
+                <span className="text-slate-500">Recipient:</span>{' '}
+                <strong className="text-slate-900">{sharingQuote.clientName}</strong>
+              </div>
+              <div>
+                <span className="text-slate-500">Contact:</span>{' '}
+                <span className="font-mono">{shareChannel === 'whatsapp' ? sharingQuote.clientPhone || '+91 98860 11223' : sharingQuote.clientEmail || 'client@elaraliving.in'}</span>
+              </div>
+              <div>
+                <span className="text-slate-500">Total Contract Value:</span>{' '}
+                <strong className="font-mono text-slate-900">{formatINR(sharingQuote.totalPaise)}</strong>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200">
+              <button
+                onClick={() => setSharingQuote(null)}
+                className="px-4 py-2 border border-slate-300 rounded-lg text-slate-700 text-xs hover:bg-slate-50 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleDispatchShare}
+                disabled={isSharingDispatch}
+                className="px-5 py-2 bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer"
+              >
+                <Send className="w-3.5 h-3.5 text-amber-400" />
+                <span>{isSharingDispatch ? 'Dispatching...' : 'Send Proposal Now'}</span>
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {/* Customer Decision (Accept / Reject) Modal */}
+      {decisionQuote && (
+        <Modal
+          isOpen={Boolean(decisionQuote)}
+          onClose={() => setDecisionQuote(null)}
+          title={`Client Proposal Decision - ${decisionQuote.quoteNumber}`}
+          subtitle={`Record customer sign-off or documented reason for rejection.`}
+        >
+          <form onSubmit={handleRecordCustomerDecision} className="space-y-4 text-xs">
+            <div className="grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => setCustomerDecision('accept')}
+                className={`p-3 rounded-xl border flex flex-col items-center gap-1.5 cursor-pointer ${customerDecision === 'accept' ? 'bg-emerald-50 border-emerald-500 text-emerald-900 font-bold' : 'bg-slate-50 border-slate-200 text-slate-600'}`}
+              >
+                <CheckCircle className="w-5 h-5 text-emerald-600" />
+                <span>Client Accepted</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setCustomerDecision('reject')}
+                className={`p-3 rounded-xl border flex flex-col items-center gap-1.5 cursor-pointer ${customerDecision === 'reject' ? 'bg-rose-50 border-rose-500 text-rose-900 font-bold' : 'bg-slate-50 border-slate-200 text-slate-600'}`}
+              >
+                <FileX2 className="w-5 h-5 text-rose-600" />
+                <span>Client Rejected</span>
+              </button>
+            </div>
+
+            {customerDecision === 'reject' && (
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Documented Lost Reason *
+                </label>
+                <textarea
+                  required
+                  rows={3}
+                  value={rejectionReasonInput}
+                  onChange={(e) => setRejectionReasonInput(e.target.value)}
+                  placeholder="Client opted for local carpenter / budget mismatch / timeline postponement..."
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-xs"
+                />
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200">
+              <button
+                type="button"
+                onClick={() => setDecisionQuote(null)}
+                className="px-4 py-2 border border-slate-300 rounded-lg text-slate-700 text-xs hover:bg-slate-50 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={isRecordingDecision}
+                className="px-5 py-2 bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs rounded-lg transition-colors cursor-pointer"
+              >
+                {isRecordingDecision ? 'Saving...' : 'Save Client Status'}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
 
       {/* BOQ Builder Modal */}
       <Modal
@@ -424,9 +1084,9 @@ export function QuotationsView({
         subtitle="Itemized modular kitchen, wardrobe and interior line items with real-time tax & discount calculation."
         maxWidth="max-w-4xl"
       >
-        <div className="space-y-6">
+        <div className="space-y-5">
           {/* Client Details Section */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-4 bg-slate-50 rounded-xl border border-slate-200/80">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-4 bg-slate-50 rounded-xl border border-slate-200/80 text-xs">
             <div>
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">Client Full Name *</label>
               <input
@@ -434,7 +1094,7 @@ export function QuotationsView({
                 value={clientName}
                 onChange={(e) => setClientName(e.target.value)}
                 placeholder="e.g. Rahul Sharma"
-                className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-hidden"
+                className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg"
               />
             </div>
             <div>
@@ -444,7 +1104,7 @@ export function QuotationsView({
                 value={clientPhone}
                 onChange={(e) => setClientPhone(e.target.value)}
                 placeholder="+91 98860 11223"
-                className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-hidden"
+                className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg"
               />
             </div>
             <div>
@@ -452,8 +1112,7 @@ export function QuotationsView({
               <select
                 value={storeId}
                 onChange={(e) => setStoreId(e.target.value)}
-                aria-label="Experience centre selection for quote"
-                className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-hidden"
+                className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg"
               >
                 {stores.map((s) => (
                   <option key={s.id} value={s.id}>
@@ -463,13 +1122,13 @@ export function QuotationsView({
               </select>
             </div>
             <div className="sm:col-span-2">
-              <label className="block text-[11px] font-semibold text-slate-600 mb-1">Site Property Address</label>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">Project Scope &amp; Area</label>
               <input
                 type="text"
-                value={propertyAddress}
-                onChange={(e) => setPropertyAddress(e.target.value)}
-                placeholder="Apartment 1402, Tower B, Sobha HRC Pristine, Jakkur"
-                className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-hidden"
+                value={projectScope}
+                onChange={(e) => setProjectScope(e.target.value)}
+                placeholder="e.g. Master Kitchen, 2 Sliding Wardrobes, TV Unit"
+                className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg"
               />
             </div>
             <div>
@@ -478,7 +1137,7 @@ export function QuotationsView({
                 type="number"
                 value={validDays}
                 onChange={(e) => setValidDays(Number(e.target.value) || 30)}
-                className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-hidden"
+                className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg"
               />
             </div>
           </div>
@@ -487,12 +1146,12 @@ export function QuotationsView({
           <div>
             <div className="flex items-center justify-between mb-2">
               <h4 className="text-xs font-bold uppercase tracking-wider text-slate-800">
-                Itemized Bill of Quantities (BOQ)
+                Itemized Bill of Quantities (BOQ) with Line Discounts
               </h4>
               <button
                 type="button"
                 onClick={addItem}
-                className="flex items-center gap-1 text-xs font-semibold text-amber-700 hover:text-amber-800"
+                className="flex items-center gap-1 text-xs font-semibold text-amber-700 hover:text-amber-800 cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>Add BOQ Item</span>
@@ -503,11 +1162,12 @@ export function QuotationsView({
               <table className="w-full text-left text-xs">
                 <thead className="bg-slate-100 text-slate-600 text-[11px] font-semibold">
                   <tr>
-                    <th className="py-2 px-3">Category & Scope</th>
-                    <th className="py-2 px-3">Description & Material Spec</th>
-                    <th className="py-2 px-3">Unit</th>
-                    <th className="py-2 px-3 w-16">Qty</th>
-                    <th className="py-2 px-3">Rate (INR)</th>
+                    <th className="py-2 px-3">Category</th>
+                    <th className="py-2 px-3">Description &amp; Material Spec</th>
+                    <th className="py-2 px-2 w-16">Unit</th>
+                    <th className="py-2 px-2 w-14">Qty</th>
+                    <th className="py-2 px-2 w-24">Rate (₹)</th>
+                    <th className="py-2 px-2 w-16">Disc %</th>
                     <th className="py-2 px-3">Line Total</th>
                     <th className="py-2 px-2 text-right"></th>
                   </tr>
@@ -515,11 +1175,10 @@ export function QuotationsView({
                 <tbody className="divide-y divide-slate-100 bg-white">
                   {items.map((item, idx) => (
                     <tr key={item.id} className="align-top">
-                      <td className="py-2 px-3 w-40">
+                      <td className="py-2 px-3 w-36">
                         <select
                           value={item.category}
                           onChange={(e) => updateItem(idx, 'category', e.target.value)}
-                          aria-label={`Category for item ${idx + 1}`}
                           className="w-full px-2 py-1 text-xs bg-slate-50 border border-slate-200 rounded-md"
                         >
                           <option value="Modular Kitchen">Modular Kitchen</option>
@@ -548,11 +1207,10 @@ export function QuotationsView({
                           className="w-full px-2 py-1 text-[11px] bg-slate-50 border border-slate-200 rounded-md text-slate-500"
                         />
                       </td>
-                      <td className="py-2 px-3 w-20">
+                      <td className="py-2 px-2">
                         <select
                           value={item.unit}
                           onChange={(e) => updateItem(idx, 'unit', e.target.value)}
-                          aria-label={`Unit of measurement for item ${idx + 1}`}
                           className="w-full px-1.5 py-1 text-xs bg-slate-50 border border-slate-200 rounded-md"
                         >
                           <option value="Sq.Ft">Sq.Ft</option>
@@ -562,21 +1220,31 @@ export function QuotationsView({
                           <option value="L.S">L.S</option>
                         </select>
                       </td>
-                      <td className="py-2 px-3">
+                      <td className="py-2 px-2">
                         <input
                           type="number"
                           min="1"
                           value={item.quantity}
                           onChange={(e) => updateItem(idx, 'quantity', Number(e.target.value) || 1)}
-                          className="w-16 px-1.5 py-1 text-xs bg-slate-50 border border-slate-200 rounded-md"
+                          className="w-14 px-1.5 py-1 text-xs bg-slate-50 border border-slate-200 rounded-md font-mono"
                         />
                       </td>
-                      <td className="py-2 px-3 w-28">
+                      <td className="py-2 px-2">
                         <input
                           type="number"
                           value={(item.ratePaise || 0) / 100}
                           onChange={(e) => updateItem(idx, 'ratePaise', rupeesToPaise(e.target.value))}
-                          className="w-24 px-1.5 py-1 text-xs bg-slate-50 border border-slate-200 rounded-md font-mono"
+                          className="w-20 px-1.5 py-1 text-xs bg-slate-50 border border-slate-200 rounded-md font-mono"
+                        />
+                      </td>
+                      <td className="py-2 px-2">
+                        <input
+                          type="number"
+                          min="0"
+                          max="25"
+                          value={item.lineDiscountPct || 0}
+                          onChange={(e) => updateItem(idx, 'lineDiscountPct', Number(e.target.value) || 0)}
+                          className="w-14 px-1.5 py-1 text-xs bg-slate-50 border border-slate-200 rounded-md font-mono text-emerald-700"
                         />
                       </td>
                       <td className="py-2 px-3 font-mono font-bold text-slate-900 whitespace-nowrap">
@@ -586,8 +1254,7 @@ export function QuotationsView({
                         <button
                           type="button"
                           onClick={() => removeItem(idx)}
-                          aria-label={`Remove item ${idx + 1}`}
-                          className="text-slate-400 hover:text-rose-500 p-1"
+                          className="text-slate-400 hover:text-rose-500 p-1 cursor-pointer"
                         >
                           ✕
                         </button>
@@ -599,67 +1266,53 @@ export function QuotationsView({
             </div>
           </div>
 
-          {/* Discount & Commercial Approval Section */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 p-4 bg-amber-50/50 rounded-xl border border-amber-200/60">
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="text-xs font-semibold text-slate-800">
-                  Client Commercial Discount (%)
-                </label>
-                <span className="text-xs font-bold text-amber-800">{discountPercentage}%</span>
-              </div>
-              <input
-                type="range"
-                min="0"
-                max="25"
-                step="1"
-                value={discountPercentage}
-                onChange={(e) => {
-                  setDiscountPercentage(Number(e.target.value));
-                  setTimeout(validateWithServer, 50);
-                }}
-                className="w-full accent-amber-600"
-              />
-              <div className="flex justify-between text-[10px] text-slate-500 mt-1 font-mono">
-                <span>0% (Standard)</span>
-                <span>8% (Sales Limit)</span>
-                <span>15% (Store Mgr)</span>
-                <span>25% (Director)</span>
-              </div>
+          {/* Commercial Overall Discount Slider & Rule Notice */}
+          <div className="p-4 bg-amber-50/60 rounded-xl border border-amber-200/80 space-y-2">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-bold text-slate-900">Commercial Overall Discount (%)</span>
+              <span className="font-bold text-amber-800 text-sm font-mono">{discountPercentage}%</span>
+            </div>
+            <input
+              type="range"
+              min="0"
+              max="25"
+              step="1"
+              value={discountPercentage}
+              onChange={(e) => {
+                setDiscountPercentage(Number(e.target.value));
+                setTimeout(validateWithServer, 50);
+              }}
+              className="w-full accent-amber-600"
+            />
+            <div className="flex justify-between text-[10px] text-slate-500 font-mono">
+              <span>0% (Standard)</span>
+              <span>5% (Sales Rep Self-Approval Limit)</span>
+              <span>12% (Store Manager)</span>
+              <span>18% (General Manager)</span>
+              <span>25% (Super Admin / Director)</span>
             </div>
 
-            <div>
-              {discountPercentage > 8 && (
-                <div className="space-y-1">
-                  <div className="flex items-center gap-1.5 text-xs text-amber-800 font-semibold">
-                    <ShieldAlert className="w-4 h-4 text-amber-600" />
-                    <span>
-                      {discountPercentage > 15
-                        ? 'Requires Director Approval'
-                        : 'Requires Store Manager Approval'}
-                    </span>
-                  </div>
-                  <input
-                    type="text"
-                    required
-                    value={discountApprover}
-                    onChange={(e) => setDiscountApprover(e.target.value)}
-                    placeholder="Approver Full Name / Designation"
-                    className="w-full px-3 py-1.5 text-xs bg-white border border-amber-300 rounded-lg focus:outline-hidden"
-                  />
-                </div>
-              )}
-            </div>
+            {discountPercentage > 5 && (
+              <div className="p-2.5 bg-amber-100/80 rounded-lg border border-amber-300 text-[11px] text-amber-900 flex items-start gap-2">
+                <ShieldAlert className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                <span>
+                  <strong>Approval Gate Triggered:</strong> A sales employee cannot approve discounts exceeding 5%. This quotation will be saved in <code className="font-bold">pending_approval</code> status and sent to the manager approval queue.
+                </span>
+              </div>
+            )}
           </div>
 
           {/* Real-time Calculation Summary (Paise Accuracy) */}
           <div className="bg-slate-900 text-white rounded-xl p-4 flex flex-col sm:flex-row items-center justify-between gap-4 font-mono">
             <div className="space-y-1 text-xs">
               <div className="text-slate-400">
-                Gross Subtotal: <span className="text-slate-200 font-bold">{formatINR(serverCalculation?.subtotalPaise || items.reduce((s, i) => s + i.lineTotalPaise, 0))}</span>
+                Gross Line Total: <span className="text-slate-200 font-bold">{formatINR(serverCalculation?.subtotalPaise || items.reduce((s, i) => s + (i.quantity * i.ratePaise), 0))}</span>
               </div>
               <div className="text-emerald-400">
-                Discount ({discountPercentage}%): -{formatINR(serverCalculation?.discountPaise || 0)}
+                Total Discount: -{formatINR(serverCalculation?.totalDiscountPaise || 0)}
+              </div>
+              <div className="text-slate-400">
+                Taxable Value: <span className="text-slate-200">{formatINR(serverCalculation?.finalTaxablePaise || 0)}</span>
               </div>
               <div className="text-slate-400">
                 GST @ 18%: +{formatINR(serverCalculation?.gstPaise || 0)}
@@ -681,7 +1334,7 @@ export function QuotationsView({
             <button
               type="button"
               onClick={() => setIsBuilderOpen(false)}
-              className="px-4 py-2 border border-slate-300 text-slate-700 font-medium text-xs rounded-lg hover:bg-slate-50 transition-colors"
+              className="px-4 py-2 border border-slate-300 text-slate-700 font-medium text-xs rounded-lg hover:bg-slate-50 transition-colors cursor-pointer"
             >
               Cancel
             </button>
@@ -689,23 +1342,23 @@ export function QuotationsView({
               type="button"
               onClick={handleSaveQuotation}
               disabled={isSaving}
-              className="px-6 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs rounded-lg transition-colors flex items-center gap-1.5 shadow-sm"
+              className="px-6 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs rounded-lg transition-colors flex items-center gap-1.5 shadow-sm cursor-pointer"
             >
-              {isSaving ? 'Validating & Generating...' : 'Save & Issue Quotation'}
+              {isSaving ? 'Validating Calculations...' : 'Save & Issue Quotation'}
             </button>
           </div>
         </div>
       </Modal>
 
       {/* Convert to Booking Modal */}
-      <Modal
-        isOpen={Boolean(convertingQuote)}
-        onClose={() => setConvertingQuote(null)}
-        title="Convert Quotation to Confirmed Order"
-        subtitle="Executes legally binding contract, assigns execution project, and records initial booking advance."
-      >
-        {convertingQuote && (
-          <form onSubmit={handleConfirmBooking} className="space-y-4">
+      {convertingQuote && (
+        <Modal
+          isOpen={Boolean(convertingQuote)}
+          onClose={() => setConvertingQuote(null)}
+          title="Convert Quotation to Confirmed Order"
+          subtitle="Executes legally binding contract, assigns execution project, and records initial booking advance."
+        >
+          <form onSubmit={handleConfirmBooking} className="space-y-4 text-xs">
             <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 space-y-1 text-xs">
               <div className="flex justify-between">
                 <span className="text-slate-500">Quotation #:</span>
@@ -755,23 +1408,23 @@ export function QuotationsView({
               <button
                 type="button"
                 onClick={() => setConvertingQuote(null)}
-                className="px-4 py-2 border border-slate-300 text-slate-700 font-medium text-xs rounded-lg hover:bg-slate-50"
+                className="px-4 py-2 border border-slate-300 text-slate-700 font-medium text-xs rounded-lg hover:bg-slate-50 cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={isConverting}
-                className="px-5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-lg transition-colors flex items-center gap-1.5"
+                className="px-5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer"
               >
                 {isConverting ? 'Processing Contract...' : 'Confirm Order & Lock Project'}
               </button>
             </div>
           </form>
-        )}
-      </Modal>
+        </Modal>
+      )}
 
-      {/* Printable / Preview Proposal Modal */}
+      {/* Printable / Preview Luxury Proposal Modal */}
       {previewQuote && (
         <Modal
           isOpen={Boolean(previewQuote)}
@@ -795,7 +1448,7 @@ export function QuotationsView({
               </div>
               <div className="text-right">
                 <span className="px-2.5 py-1 bg-amber-100 text-amber-900 font-mono font-bold text-xs rounded-sm">
-                  {previewQuote.quoteNumber}
+                  {previewQuote.quoteNumber} (v{previewQuote.version || 1}.0)
                 </span>
                 <p className="text-xs text-slate-500 mt-2 font-mono">Date: {formatDate(previewQuote.createdAt)}</p>
                 <p className="text-xs text-slate-500 font-mono">Valid Until: {formatDate(previewQuote.validUntil)}</p>
@@ -814,6 +1467,11 @@ export function QuotationsView({
               <div className="text-right">
                 <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Commercial Status:</span>
                 <div className="mt-1"><StatusBadge status={previewQuote.status} /></div>
+                {previewQuote.discountApprover && (
+                  <p className="text-[10px] text-emerald-700 mt-1 font-mono">
+                    Discount Authorized by: {previewQuote.discountApprover}
+                  </p>
+                )}
               </div>
             </div>
 
@@ -826,7 +1484,8 @@ export function QuotationsView({
                     <th className="py-2 px-3">Specification</th>
                     <th className="py-2 px-3">Qty</th>
                     <th className="py-2 px-3">Unit Rate</th>
-                    <th className="py-2 px-3 text-right">Amount</th>
+                    <th className="py-2 px-3 text-right">Taxable</th>
+                    <th className="py-2 px-3 text-right">Amount (Incl. GST)</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -842,7 +1501,12 @@ export function QuotationsView({
                           </td>
                           <td className="py-2 px-3 font-mono">{item.quantity} {item.unit}</td>
                           <td className="py-2 px-3 font-mono">{formatINR(item.ratePaise)}</td>
-                          <td className="py-2 px-3 font-mono font-bold text-slate-900 text-right">{formatINR(item.lineTotalPaise)}</td>
+                          <td className="py-2 px-3 font-mono text-right text-slate-600">
+                            {formatINR(item.taxablePaise || item.lineTotalPaise)}
+                          </td>
+                          <td className="py-2 px-3 font-mono font-bold text-slate-900 text-right">
+                            {formatINR(item.lineTotalPaise)}
+                          </td>
                         </tr>
                       ));
                     } catch {
@@ -861,7 +1525,7 @@ export function QuotationsView({
                   <span>{formatINR(previewQuote.subtotalPaise)}</span>
                 </div>
                 {previewQuote.discountPaise > 0 && (
-                  <div className="flex justify-between text-emerald-700">
+                  <div className="flex justify-between text-emerald-700 font-semibold">
                     <span>Discount ({previewQuote.discountPercentage}%):</span>
                     <span>-{formatINR(previewQuote.discountPaise)}</span>
                   </div>
@@ -879,23 +1543,22 @@ export function QuotationsView({
 
             {/* Standard Terms & Signatures */}
             <div className="text-[11px] text-slate-500 border-t border-slate-200 pt-3 space-y-1">
-              <p className="font-semibold text-slate-700">Standard Elara Living Terms:</p>
-              <p>1. Payment Milestones: 10% Advance on Booking, 40% on 3D Design Freeze, 40% prior to Factory Production Dispatch, 10% post-installation handover.</p>
-              <p>2. Modular Warranty: 10-Year Comprehensive Warranty on Action TESA HDHMR Carcase and Lifetime Warranty on Blum/Häfele Hardware.</p>
-              <p>3. Handover Timeline: 45 working days guaranteed from technical drawings freeze date.</p>
+              <p className="font-semibold text-slate-700">Payment Terms &amp; Warranty Conditions:</p>
+              <p>1. {previewQuote.paymentTerms || '10% Advance on Booking, 40% on 3D Design Freeze, 40% prior to Factory Production Dispatch, 10% post-installation handover.'}</p>
+              <p>2. {previewQuote.termsAndConditions || '10-Year Comprehensive Warranty on Action TESA HDHMR Carcase. Lifetime warranty on Blum & Häfele motion hardware.'}</p>
             </div>
 
             <div className="flex items-center justify-between pt-4 border-t border-slate-200">
               <button
                 onClick={() => window.print()}
-                className="flex items-center gap-1.5 px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs rounded-lg transition-colors"
+                className="flex items-center gap-1.5 px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs rounded-lg transition-colors cursor-pointer"
               >
                 <Printer className="w-4 h-4 text-amber-400" />
                 <span>Print Official PDF</span>
               </button>
               <button
                 onClick={() => setPreviewQuote(null)}
-                className="px-4 py-2 border border-slate-300 text-slate-700 text-xs font-medium rounded-lg hover:bg-slate-50"
+                className="px-4 py-2 border border-slate-300 text-slate-700 text-xs font-medium rounded-lg hover:bg-slate-50 cursor-pointer"
               >
                 Close Preview
               </button>
