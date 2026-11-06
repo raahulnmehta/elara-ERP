@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
-import { auth, testFirestoreConnection } from './firebase/config';
+import { auth, testFirestoreConnection, checkRedirectResult } from './firebase/config';
 import {
   NavigationTab,
   Store,
@@ -83,10 +83,24 @@ export default function App() {
   // Contextual Linking states
   const [pendingLeadForVisit, setPendingLeadForVisit] = useState<Lead | null>(null);
   const [pendingBookingForPayment, setPendingBookingForPayment] = useState<Booking | null>(null);
+  const [authInitError, setAuthInitError] = useState<string | null>(null);
 
   // Initialize Auth & Profile Synchronization
   useEffect(() => {
     testFirestoreConnection();
+
+    // Check if user is returning from a signInWithRedirect
+    checkRedirectResult()
+      .then((cred) => {
+        if (cred?.user) {
+          console.info('Redirect sign-in completed successfully for:', cred.user.email);
+        }
+      })
+      .catch((err) => {
+        console.error('Redirect sign-in resolution error:', err);
+        setAuthInitError(err?.message || String(err));
+      });
+
     const unsubAuth = onAuthStateChanged(auth, async (fbUser) => {
       setFirebaseUser(fbUser);
       if (fbUser) {
@@ -199,7 +213,7 @@ export default function App() {
 
   // 2. Unauthenticated: Render Luxury Login Page
   if (!firebaseUser) {
-    return <LoginPage onLoginSuccess={() => {}} />;
+    return <LoginPage onLoginSuccess={() => {}} initialError={authInitError} />;
   }
 
   // 3. Authenticated but Pending or Deactivated: Render Security Gate
