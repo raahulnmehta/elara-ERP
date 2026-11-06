@@ -41,6 +41,7 @@ import {
   logIntegrationEvent,
 } from '../../services/erpDataService';
 import { auth } from '../../firebase/config';
+import { downloadQuotationPDF } from '../../utils/quotationPdfGenerator';
 
 interface QuotationsViewProps {
   quotations: Quotation[];
@@ -527,6 +528,22 @@ export function QuotationsView({
     }
   };
 
+  // Download official vector PDF
+  const handleDownloadPDF = (quote: Quotation) => {
+    try {
+      const quoteStore = stores.find((s) => s.id === quote.storeId);
+      const designer = employees.find((e) => e.email === quote.createdBy || e.id === quote.salesOwnerId);
+      downloadQuotationPDF({
+        quotation: quote,
+        store: quoteStore,
+        designer,
+      });
+    } catch (err: any) {
+      console.error('Failed to generate PDF:', err);
+      alert(`Error generating PDF: ${err.message}`);
+    }
+  };
+
   // Filter List
   const pendingApprovalsCount = quotations.filter((q) => q.status === 'pending_approval').length;
 
@@ -714,10 +731,19 @@ export function QuotationsView({
                             <Share2 className="w-3.5 h-3.5 text-emerald-600" />
                           </button>
 
+                          {/* Download Official PDF */}
+                          <button
+                            onClick={() => handleDownloadPDF(quote)}
+                            title="Download Quotation PDF"
+                            className="p-1.5 text-amber-600 hover:bg-amber-50 rounded transition-colors cursor-pointer"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                          </button>
+
                           {/* Print / View Proposal */}
                           <button
                             onClick={() => setPreviewQuote(quote)}
-                            title="Print / View PDF Proposal"
+                            title="Print / View Proposal"
                             className="p-1.5 text-slate-600 hover:bg-slate-100 rounded transition-colors cursor-pointer"
                           >
                             <Printer className="w-3.5 h-3.5" />
@@ -1549,13 +1575,22 @@ export function QuotationsView({
             </div>
 
             <div className="flex items-center justify-between pt-4 border-t border-slate-200">
-              <button
-                onClick={() => window.print()}
-                className="flex items-center gap-1.5 px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs rounded-lg transition-colors cursor-pointer"
-              >
-                <Printer className="w-4 h-4 text-amber-400" />
-                <span>Print Official PDF</span>
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => handleDownloadPDF(previewQuote)}
+                  className="flex items-center gap-1.5 px-4 py-2 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-slate-950 font-bold text-xs rounded-lg transition-all shadow-sm cursor-pointer"
+                >
+                  <Download className="w-4 h-4 text-slate-950" />
+                  <span>Download Quotation (PDF)</span>
+                </button>
+                <button
+                  onClick={() => window.print()}
+                  className="flex items-center gap-1.5 px-3 py-2 bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs rounded-lg transition-colors cursor-pointer"
+                >
+                  <Printer className="w-4 h-4 text-amber-400" />
+                  <span>Print</span>
+                </button>
+              </div>
               <button
                 onClick={() => setPreviewQuote(null)}
                 className="px-4 py-2 border border-slate-300 text-slate-700 text-xs font-medium rounded-lg hover:bg-slate-50 cursor-pointer"
