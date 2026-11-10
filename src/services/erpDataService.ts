@@ -346,18 +346,26 @@ export async function approveDesignRevision(
 
 // Quotations operations
 export async function saveQuotation(quote: Quotation, isNew = false): Promise<void> {
-  const ref = doc(db, 'quotations', quote.id);
-  const cleanData = removeUndefinedFields(quote);
+  const quoteId = quote.id || `quote_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+  const now = new Date().toISOString();
+  const safeQuote: Quotation = {
+    ...quote,
+    id: quoteId,
+    createdAt: quote.createdAt || now,
+    updatedAt: now,
+  };
+  const ref = doc(db, 'quotations', quoteId);
+  const cleanData = removeUndefinedFields(safeQuote);
   try {
     if (isNew) {
       await setDoc(ref, cleanData);
-      await logAuditEvent('CREATE_QUOTATION', 'Quotation', quote.id, `Generated Quote ${quote.quoteNumber} for ${quote.clientName}`, quote.storeId);
+      await logAuditEvent('CREATE_QUOTATION', 'Quotation', quoteId, `Generated Quote ${safeQuote.quoteNumber || quoteId} for ${safeQuote.clientName}`, safeQuote.storeId);
     } else {
       await updateDoc(ref, cleanData);
-      await logAuditEvent('UPDATE_QUOTATION', 'Quotation', quote.id, `Updated Quote ${quote.quoteNumber} status: ${quote.status}`, quote.storeId);
+      await logAuditEvent('UPDATE_QUOTATION', 'Quotation', quoteId, `Updated Quote ${safeQuote.quoteNumber || quoteId} status: ${safeQuote.status}`, safeQuote.storeId);
     }
   } catch (err) {
-    handleFirestoreError(err, isNew ? OperationType.CREATE : OperationType.UPDATE, `quotations/${quote.id}`);
+    handleFirestoreError(err, isNew ? OperationType.CREATE : OperationType.UPDATE, `quotations/${quoteId}`);
   }
 }
 

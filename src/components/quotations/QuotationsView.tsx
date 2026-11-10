@@ -250,8 +250,22 @@ export function QuotationsView({
   };
 
   const handleCreatedQuotation = async (newQuote: Quotation) => {
-    await saveQuotation(newQuote, true);
-    setActiveQuotation(newQuote);
+    const quoteId = newQuote.id || `quote_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+    const now = new Date().toISOString();
+    const fullQuote: Quotation = {
+      ...newQuote,
+      id: quoteId,
+      quoteNumber: newQuote.quoteNumber || newQuote.quotationNumber || `EL/QTN/2026-27/${Math.floor(1000 + Math.random() * 9000)}`,
+      createdAt: newQuote.createdAt || now,
+      updatedAt: now,
+      createdBy: newQuote.createdBy || currentUser?.email || 'admin@elaraliving.in',
+      discountApproved: newQuote.discountApproved ?? false,
+      items: newQuote.items || [],
+      itemsJson: newQuote.itemsJson || '[]',
+      validUntil: newQuote.validUntil || new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
+    };
+    await saveQuotation(fullQuote, true);
+    setActiveQuotation(fullQuote);
     setIsBuilderOpen(true);
   };
 

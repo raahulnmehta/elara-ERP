@@ -138,10 +138,14 @@ export function CreateQuotationModal({
 
     const salesManager = employees.find((e) => e.id === salesManagerId || e.email === currentUser?.email);
     const designer = employees.find((e) => e.id === designerId);
+    const now = new Date().toISOString();
+    const quoteId = `quote_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+    const finalNumber = generatedNumber || `EL/QTN/${financialYear}/${String(Math.floor(1000 + Math.random() * 9000)).padStart(4, '0')}`;
 
-    const quotationData: Partial<Quotation> = {
-      quoteNumber: generatedNumber,
-      quotationNumber: generatedNumber,
+    const quotationData: Quotation = {
+      id: quoteId,
+      quoteNumber: finalNumber,
+      quotationNumber: finalNumber,
       quotationName: quotationName || `${clientName} - Interior Estimate`,
       type: quotationType,
       sourceType,
@@ -155,6 +159,8 @@ export function CreateQuotationModal({
       propertyAddress,
       projectScope: quotationType === 'modular' ? 'Bespoke Modular Kitchen & Wardrobes' : 'Comprehensive Interior Turnkey',
       storeId,
+      salesOwnerId: currentUser?.uid,
+      salesOwnerName: salesManager?.fullName || currentUser?.displayName || 'Senior Sales Consultant',
       assignedSalesManagerId: salesManagerId,
       assignedSalesManagerName: salesManager?.fullName || currentUser?.displayName,
       assignedDesignerId: designerId,
@@ -167,6 +173,7 @@ export function CreateQuotationModal({
       status: 'draft',
       approvalStatus: 'draft',
       clientStatus: 'not_shared',
+      discountApproved: true,
       subtotalPaise: 0,
       initialSubtotalPaise: 0,
       itemDiscountsPaise: 0,
@@ -185,6 +192,9 @@ export function CreateQuotationModal({
       bankDetails: DEFAULT_BANK_DETAILS[0],
       paymentTerms: '10% Advance on Booking, 40% on 3D Design Freeze, 40% prior to Factory Production Dispatch, 10% post-installation handover.',
       termsAndConditions: '10-Year Comprehensive Warranty on Action TESA HDHMR Carcase. Lifetime warranty on Blum & Häfele motion hardware. 45 working days guaranteed handover from technical sign-off.',
+      createdAt: now,
+      updatedAt: now,
+      createdBy: currentUser?.email || 'admin@elaraliving.in',
     };
 
     if (onCreate) onCreate(quotationData);
