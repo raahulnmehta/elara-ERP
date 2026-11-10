@@ -897,37 +897,44 @@ Provide JSON adhering to this schema:
 }`;
 
     const timeoutPromise = new Promise((_, reject) =>
-      setTimeout(() => reject(new Error('AI generation timed out')), 8000)
+      setTimeout(() => reject(new Error('AI generation timed out')), 25000)
     );
 
-    const response: any = await Promise.race([
-      aiClient.models.generateContent({
-        model: 'gemini-3.8-flash',
-        contents: userPrompt,
-        config: {
-          systemInstruction,
-          responseMimeType: 'application/json',
-        },
-      }),
-      timeoutPromise,
-    ]);
-
     let resultJson: any = null;
-    const rawText = response.text || '{}';
     try {
-      resultJson = JSON.parse(rawText);
-    } catch {
-      // Strip markdown code fences if present
-      const clean = rawText.replace(/```json/g, '').replace(/```/g, '').trim();
-      resultJson = JSON.parse(clean);
+      const response: any = await Promise.race([
+        aiClient.models.generateContent({
+          model: 'gemini-3.8-flash',
+          contents: userPrompt,
+          config: {
+            systemInstruction,
+            responseMimeType: 'application/json',
+            temperature: 0.2,
+            maxOutputTokens: 2048,
+          },
+        }),
+        timeoutPromise,
+      ]);
+
+      const rawText = response.text || '{}';
+      try {
+        resultJson = JSON.parse(rawText);
+      } catch {
+        // Strip markdown code fences if present
+        const clean = rawText.replace(/```json/g, '').replace(/```/g, '').trim();
+        resultJson = JSON.parse(clean);
+      }
+    } catch (modelErr: any) {
+      console.warn('AI quotation generation notice (using standard catalogue):', modelErr?.message || modelErr);
+      resultJson = buildCatalogueQuotationDraft(req.body);
     }
 
     return res.json({
       success: true,
-      quotationDraft: resultJson,
+      quotationDraft: resultJson || buildCatalogueQuotationDraft(req.body),
     });
   } catch (err: any) {
-    console.error('AI Quotation Generator Error:', err);
+    console.warn('AI Quotation Generator notice:', err?.message || err);
     // Provide a robust Elara Living Catalogue fallback draft so the user is never blocked
     return res.json({
       success: true,
