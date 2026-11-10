@@ -173,9 +173,15 @@ export function AIAssistantView({
         body: JSON.stringify(payload),
       });
 
-      const data = await res.json();
+      const rawText = await res.text();
+      let data: any = {};
+      try {
+        data = JSON.parse(rawText);
+      } catch {
+        data = { reply: 'Unable to parse assistant response. Please try again.' };
+      }
 
-      if (data.reply) {
+      if (data && data.reply) {
         const assistantMsg: Message = {
           id: `ai_${Date.now()}`,
           sender: 'assistant',
@@ -236,7 +242,13 @@ export function AIAssistantView({
         }),
       });
 
-      const data = await res.json();
+      const rawText = await res.text();
+      let data: any = {};
+      try {
+        data = JSON.parse(rawText);
+      } catch {
+        data = { reply: 'Unable to parse server response.' };
+      }
       setToolResponse(data.reply || data.error || 'No response returned.');
     } catch (err: any) {
       setToolResponse(`Error: ${err.message}`);

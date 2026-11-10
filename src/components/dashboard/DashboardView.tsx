@@ -366,8 +366,18 @@ export function DashboardView({
           },
         }),
       });
-      const data = await res.json();
-      if (data.summary) {
+
+      if (!res.ok) {
+        throw new Error(`Server returned HTTP ${res.status}`);
+      }
+      const rawText = await res.text();
+      let data: any = {};
+      try {
+        data = JSON.parse(rawText);
+      } catch {
+        data = {};
+      }
+      if (data && data.summary) {
         setAiSummary(data.summary);
         setAiTimestamp(new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }));
         setAiTraceRecords(data.traceableRecords || []);

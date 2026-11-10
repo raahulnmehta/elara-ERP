@@ -333,8 +333,14 @@ export function SiteVisitsView({
           },
         }),
       });
-      const data = await res.json();
-      if (data.success) {
+      const rawText = await res.text();
+      let data: any = {};
+      try {
+        data = JSON.parse(rawText);
+      } catch {
+        data = { success: false, error: 'Invalid response from server' };
+      }
+      if (data && data.success) {
         const updated: SiteVisit = {
           ...v,
           googleCalendarSynced: true,

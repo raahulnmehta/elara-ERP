@@ -677,12 +677,149 @@ ${facts.traceableRecords.slice(0, 8).map((r: any) => `- [${r.reference}] ${r.tit
   }
 });
 
+function buildCatalogueQuotationDraft(body: any = {}) {
+  const propertyType = body.propertyType || '3BHK';
+  const scopeOfWork = body.scopeOfWork || 'Turnkey Modular & Interior Package';
+  return {
+    quotationName: `${propertyType} Luxury Interior Proposal`,
+    projectScope: scopeOfWork,
+    items: [
+      {
+        area: 'Modular Kitchen',
+        category: 'Modular Kitchen',
+        itemCode: 'MK-BASE-01',
+        name: 'Base Modular Cabinets (HDHMR Acrylic)',
+        description: 'L-Shape Moisture-Resistant HDHMR Base Cabinets with 1.5mm Senosan Acrylic Shutters',
+        materialSpec: 'Action TESA HDHMR, Hettich soft-close hinges, PVC Edge-banding',
+        dimensionsText: '14 R.Ft (Base units)',
+        quantity: 14,
+        uom: 'RFT',
+        uspRupees: 2250,
+        unitSellingPrice: 2250,
+        internalCostRupees: 1450,
+        internalCostRate: 1450,
+        lineDiscountPercentage: 0,
+        gstRate: 18,
+      },
+      {
+        area: 'Modular Kitchen',
+        category: 'Modular Kitchen',
+        itemCode: 'MK-WALL-01',
+        name: 'Wall Overhead Modular Cabinets',
+        description: 'Overhead Wall Storage Cabinets with Aventos Lift-up Mechanism',
+        materialSpec: 'HDHMR Carcase, Blum Aventos HK-S lift fittings, Acrylic finish',
+        dimensionsText: '12 R.Ft (Wall units)',
+        quantity: 12,
+        uom: 'RFT',
+        uspRupees: 2100,
+        unitSellingPrice: 2100,
+        internalCostRupees: 1350,
+        internalCostRate: 1350,
+        lineDiscountPercentage: 0,
+        gstRate: 18,
+      },
+      {
+        area: 'Modular Kitchen',
+        category: 'Hardware & Motion Systems',
+        itemCode: 'MK-BLUM-01',
+        name: 'Blum Tandembox Antaro Drawer Systems (Set of 3)',
+        description: 'Silk White 30kg soft-close deep pot & cutlery drawers',
+        materialSpec: 'Austrian Blum motion system with lifetime guarantee',
+        dimensionsText: '600mm width',
+        quantity: 3,
+        uom: 'Set',
+        uspRupees: 9500,
+        unitSellingPrice: 9500,
+        internalCostRupees: 6500,
+        internalCostRate: 6500,
+        lineDiscountPercentage: 5,
+        gstRate: 18,
+      },
+      {
+        area: 'Modular Kitchen',
+        category: 'Luxury Countertops (Quartz/Granite)',
+        itemCode: 'MK-QUARTZ-01',
+        name: 'Kalinga Stone Quartz Countertop (18mm)',
+        description: 'Stain-resistant premium engineered quartz with double chamfer edge polish',
+        materialSpec: '18mm Calacatta Quartz slab with silicone food-grade sealant',
+        dimensionsText: '14 R.Ft',
+        quantity: 14,
+        uom: 'RFT',
+        uspRupees: 3800,
+        unitSellingPrice: 3800,
+        internalCostRupees: 2600,
+        internalCostRate: 2600,
+        lineDiscountPercentage: 0,
+        gstRate: 18,
+      },
+      {
+        area: 'Master Bedroom',
+        category: 'Wardrobes & Storage',
+        itemCode: 'WR-SLIDE-01',
+        name: 'Master Floor-to-Ceiling Sliding Wardrobe',
+        description: 'Full-height 9ft sliding wardrobe with lacquered glass & bronze aluminum profile',
+        materialSpec: 'BWR Plywood carcase, Merino anti-fingerprint laminates, Häfele Slido mechanism',
+        dimensionsText: '9ft W x 9.5ft H (85.5 Sq.Ft)',
+        quantity: 85,
+        uom: 'Sq. Ft.',
+        uspRupees: 1950,
+        unitSellingPrice: 1950,
+        internalCostRupees: 1250,
+        internalCostRate: 1250,
+        lineDiscountPercentage: 0,
+        gstRate: 18,
+      },
+      {
+        area: 'Living & Dining',
+        category: 'False Ceiling & Gypsum',
+        itemCode: 'FC-GYPROC-01',
+        name: 'Saint-Gobain Gyproc Designer False Ceiling',
+        description: 'Cove lighting peripheral false ceiling with perimeter shadow reveal',
+        materialSpec: 'Gyproc Ultra GI framing, 12.5mm moisture-resistant boards, JOINT finish',
+        dimensionsText: 'Living & Dining areas (420 Sq.Ft)',
+        quantity: 420,
+        uom: 'Sq. Ft.',
+        uspRupees: 145,
+        unitSellingPrice: 145,
+        internalCostRupees: 95,
+        internalCostRate: 95,
+        lineDiscountPercentage: 0,
+        gstRate: 18,
+      },
+      {
+        area: 'Whole Home Turnkey',
+        category: 'Painting & Finishes',
+        itemCode: 'PNT-ROYALE-01',
+        name: 'Asian Paints Royale Luxury Interior Emulsion',
+        description: '3 coats Asian Paints Royale luxury emulsion over 2 coats acrylic wall putty & primer',
+        materialSpec: 'Teflon surface protector, anti-bacterial sheen finish',
+        dimensionsText: 'Complete internal wall surface (2200 Sq.Ft)',
+        quantity: 2200,
+        uom: 'Sq. Ft.',
+        uspRupees: 42,
+        unitSellingPrice: 42,
+        internalCostRupees: 27,
+        internalCostRate: 27,
+        lineDiscountPercentage: 0,
+        gstRate: 18,
+      },
+    ],
+    clarifications: [
+      'Estimate grounded in standard Elara Living Item Master rate catalogue.',
+      'Final measurements to be verified via on-site 3D laser survey.',
+    ],
+  };
+}
+
 // AI Quotation Generator Endpoint (Gemini 3.8 Flash with Item Master grounding)
 app.post('/api/ai/quotation-generate', async (req: Request, res: Response) => {
   try {
     if (!aiClient) {
-      return res.status(500).json({
-        error: 'Gemini API is not configured on the server. Please check GEMINI_API_KEY.',
+      return res.json({
+        success: true,
+        quotationDraft: buildCatalogueQuotationDraft(req.body),
+        isFallback: true,
+        note: 'Draft initialized from Elara Living Standard Rate Catalogue.',
       });
     }
 
@@ -759,14 +896,21 @@ Provide JSON adhering to this schema:
   "executiveNotes": "Architectural advice for sales lead"
 }`;
 
-    const response = await aiClient.models.generateContent({
-      model: 'gemini-3.8-flash',
-      contents: userPrompt,
-      config: {
-        systemInstruction,
-        responseMimeType: 'application/json',
-      },
-    });
+    const timeoutPromise = new Promise((_, reject) =>
+      setTimeout(() => reject(new Error('AI generation timed out')), 8000)
+    );
+
+    const response: any = await Promise.race([
+      aiClient.models.generateContent({
+        model: 'gemini-3.8-flash',
+        contents: userPrompt,
+        config: {
+          systemInstruction,
+          responseMimeType: 'application/json',
+        },
+      }),
+      timeoutPromise,
+    ]);
 
     let resultJson: any = null;
     const rawText = response.text || '{}';
@@ -785,127 +929,11 @@ Provide JSON adhering to this schema:
   } catch (err: any) {
     console.error('AI Quotation Generator Error:', err);
     // Provide a robust Elara Living Catalogue fallback draft so the user is never blocked
-    const fallbackDraft = {
-      quotationName: `${req.body.propertyType || '3BHK'} Luxury Interior Proposal`,
-      projectScope: req.body.scopeOfWork || 'Turnkey Modular & Interior Package',
-      items: [
-        {
-          area: 'Modular Kitchen',
-          category: 'Modular Kitchen',
-          itemCode: 'MK-BASE-01',
-          name: 'Base Modular Cabinets (HDHMR Acrylic)',
-          description: 'L-Shape Moisture-Resistant HDHMR Base Cabinets with 1.5mm Senosan Acrylic Shutters',
-          materialSpec: 'Action TESA HDHMR, Hettich soft-close hinges, PVC Edge-banding',
-          dimensionsText: '14 R.Ft (Base units)',
-          quantity: 14,
-          uom: 'RFT',
-          unitSellingPrice: 2250,
-          internalCostRate: 1450,
-          lineDiscountPercentage: 0,
-          gstRate: 18,
-        },
-        {
-          area: 'Modular Kitchen',
-          category: 'Modular Kitchen',
-          itemCode: 'MK-WALL-01',
-          name: 'Wall Overhead Modular Cabinets',
-          description: 'Overhead Wall Storage Cabinets with Aventos Lift-up Mechanism',
-          materialSpec: 'HDHMR Carcase, Blum Aventos HK-S lift fittings, Acrylic finish',
-          dimensionsText: '12 R.Ft (Wall units)',
-          quantity: 12,
-          uom: 'RFT',
-          unitSellingPrice: 2100,
-          internalCostRate: 1350,
-          lineDiscountPercentage: 0,
-          gstRate: 18,
-        },
-        {
-          area: 'Modular Kitchen',
-          category: 'Hardware & Motion Systems',
-          itemCode: 'MK-BLUM-01',
-          name: 'Blum Tandembox Antaro Drawer Systems (Set of 3)',
-          description: 'Silk White 30kg soft-close deep pot & cutlery drawers',
-          materialSpec: 'Austrian Blum motion system with lifetime guarantee',
-          dimensionsText: '600mm width',
-          quantity: 3,
-          uom: 'Set',
-          unitSellingPrice: 9500,
-          internalCostRate: 6500,
-          lineDiscountPercentage: 5,
-          gstRate: 18,
-        },
-        {
-          area: 'Modular Kitchen',
-          category: 'Luxury Countertops (Quartz/Granite)',
-          itemCode: 'MK-QUARTZ-01',
-          name: 'Kalinga Stone Quartz Countertop (18mm)',
-          description: 'Stain-resistant premium engineered quartz with double chamfer edge polish',
-          materialSpec: '18mm Calacatta Quartz slab with silicone food-grade sealant',
-          dimensionsText: '14 R.Ft',
-          quantity: 14,
-          uom: 'RFT',
-          unitSellingPrice: 3800,
-          internalCostRate: 2600,
-          lineDiscountPercentage: 0,
-          gstRate: 18,
-        },
-        {
-          area: 'Master Bedroom',
-          category: 'Wardrobes & Storage',
-          itemCode: 'WR-SLIDE-01',
-          name: 'Master Floor-to-Ceiling Sliding Wardrobe',
-          description: 'Full-height 9ft sliding wardrobe with lacquered glass & bronze aluminum profile',
-          materialSpec: 'BWR Plywood carcase, Merino anti-fingerprint laminates, Häfele Slido mechanism',
-          dimensionsText: '9ft W x 9.5ft H (85.5 Sq.Ft)',
-          quantity: 85,
-          uom: 'Sq. Ft.',
-          unitSellingPrice: 1950,
-          internalCostRate: 1250,
-          lineDiscountPercentage: 0,
-          gstRate: 18,
-        },
-        {
-          area: 'Living & Dining',
-          category: 'False Ceiling & Gypsum',
-          itemCode: 'FC-GYPROC-01',
-          name: 'Saint-Gobain Gyproc Designer False Ceiling',
-          description: 'Cove lighting peripheral false ceiling with perimeter shadow reveal',
-          materialSpec: 'Gyproc Ultra GI framing, 12.5mm moisture-resistant boards, JOINT finish',
-          dimensionsText: 'Living & Dining areas (420 Sq.Ft)',
-          quantity: 420,
-          uom: 'Sq. Ft.',
-          unitSellingPrice: 145,
-          internalCostRate: 95,
-          lineDiscountPercentage: 0,
-          gstRate: 18,
-        },
-        {
-          area: 'Whole Home Turnkey',
-          category: 'Painting & Finishes',
-          itemCode: 'PNT-ROYALE-01',
-          name: 'Asian Paints Royale Luxury Interior Emulsion',
-          description: '3 coats Asian Paints Royale luxury emulsion over 2 coats acrylic wall putty & primer',
-          materialSpec: 'Teflon surface protector, anti-bacterial sheen finish',
-          dimensionsText: 'Complete internal wall surface (2200 Sq.Ft)',
-          quantity: 2200,
-          uom: 'Sq. Ft.',
-          unitSellingPrice: 42,
-          internalCostRate: 27,
-          lineDiscountPercentage: 0,
-          gstRate: 18,
-        },
-      ],
-      clarifications: [
-        'Estimate grounded in standard Elara Living Item Master rate catalogue.',
-        'Final measurements to be verified via on-site 3D laser survey.',
-      ],
-    };
-
     return res.json({
       success: true,
-      quotationDraft: fallbackDraft,
+      quotationDraft: buildCatalogueQuotationDraft(req.body),
       isFallback: true,
-      note: 'Draft generated using Elara Living Standard Rate Catalogue (AI service experienced high traffic).',
+      note: 'Draft generated using Elara Living Standard Rate Catalogue.',
     });
   }
 });
