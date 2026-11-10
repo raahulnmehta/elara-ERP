@@ -303,13 +303,34 @@ export interface BOQItem {
   lineTotalPaise: number;
 }
 
+export * from './quotation';
+import {
+  QuotationType,
+  QuotationStatus,
+  QuotationApprovalStatus,
+  QuotationClientStatus,
+  QuotationItem,
+  QuotationPaymentMilestone,
+  ServiceChargeItem,
+  QuotationVersion,
+  QuotationApprovalRecord,
+  QuotationClientApproval,
+  BankDetailsConfig,
+} from './quotation';
+
 export interface Quotation {
   id: string;
-  quoteNumber: string; // e.g. EL-QT-2026-0012
+  quoteNumber: string; // e.g. EL-QT-2026-0012 or EL/QTN/2026-27/0001
+  quotationNumber?: string; // Standardized EL/QTN/2026-27/0001
+  quotationName?: string; // Descriptive project quotation title
+  type?: QuotationType; // 'regular' | 'modular'
+  sourceType?: 'lead' | 'project' | 'new_customer';
   revisionNumber?: number; // 1, 2, 3...
   parentQuoteId?: string; // Links multiple revisions
   leadId?: string;
   customerId?: string;
+  projectId?: string;
+  projectName?: string;
   clientName: string;
   clientPhone?: string;
   clientEmail?: string;
@@ -318,11 +339,21 @@ export interface Quotation {
   storeId: string;
   salesOwnerId?: string;
   salesOwnerName?: string;
+  assignedSalesManagerId?: string;
+  assignedSalesManagerName?: string;
+  assignedDesignerId?: string;
+  assignedDesignerName?: string;
+  financialYear?: string;
+  quotationDate?: string;
   version: number;
   subtotalPaise: number;
   taxableSubtotalPaise?: number;
+  initialSubtotalPaise?: number;
+  itemDiscountsPaise?: number;
   discountPercentage: number;
   discountPaise: number;
+  overallDiscountPercentage?: number;
+  overallDiscountPaise?: number;
   requestedDiscountPercentage?: number;
   discountApproved: boolean;
   discountApprover?: string;
@@ -331,9 +362,28 @@ export interface Quotation {
   discountApprovalReason?: string;
   gstPaise: number;
   totalPaise: number;
-  status: 'draft' | 'pending_approval' | 'approved' | 'shared' | 'accepted' | 'rejected' | 'converted';
+  totalInternalCostPaise?: number;
+  grossProfitPaise?: number;
+  grossMarginPercentage?: number;
+  status: QuotationStatus | 'draft' | 'pending_approval' | 'approved' | 'shared' | 'accepted' | 'rejected' | 'converted';
+  approvalStatus?: QuotationApprovalStatus;
+  clientStatus?: QuotationClientStatus;
   rejectionReason?: string;
-  itemsJson: string; // JSON string of BOQItem[]
+  itemsJson: string; // JSON string of BOQItem[] or QuotationItem[]
+  items?: QuotationItem[];
+  serviceCharges?: ServiceChargeItem[];
+  paymentPlan?: QuotationPaymentMilestone[];
+  paymentMilestones?: QuotationPaymentMilestone[];
+  designerName?: string;
+  scopeOfWork?: string;
+  internalCostPaise?: number;
+  lineDiscountPaise?: number;
+  templateId?: string;
+  bankDetails?: BankDetailsConfig;
+  approvalHistory?: QuotationApprovalRecord[];
+  clientApproval?: QuotationClientApproval;
+  versions?: QuotationVersion[];
+  archived?: boolean;
   validUntil: string;
   paymentTerms?: string;
   termsAndConditions?: string;
