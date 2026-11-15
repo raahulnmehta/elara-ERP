@@ -513,6 +513,86 @@
         "createdBy": { "type": "string", "maxLength": 120 }
       },
       "required": ["id", "projectId", "revisionNumber", "label", "scene", "createdAt", "createdBy"]
+    },
+    "RenderJob": {
+      "title": "RenderJob",
+      "description": "Blender Cycles photorealistic 3D kitchen rendering job queued for Cloud Run Jobs worker",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "renderJobId": { "type": "string", "maxLength": 128 },
+        "customerId": { "type": "string", "maxLength": 64 },
+        "customerName": { "type": "string", "maxLength": 120 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "projectCode": { "type": "string", "maxLength": 60 },
+        "projectName": { "type": "string", "maxLength": 160 },
+        "storeId": { "type": "string", "maxLength": 64 },
+        "designVersion": { "type": "integer" },
+        "glbStoragePath": { "type": "string", "maxLength": 500 },
+        "manifestStoragePath": { "type": "string", "maxLength": 500 },
+        "qualityPreset": { "type": "string", "enum": ["draft", "professional", "ultra"] },
+        "resolution": { "type": "object" },
+        "samples": { "type": "integer" },
+        "cameraPreset": {
+          "type": "string",
+          "enum": [
+            "full_kitchen_wide",
+            "front_perspective",
+            "corner_perspective",
+            "island_perspective",
+            "cabinet_closeup",
+            "hardware_closeup"
+          ]
+        },
+        "lightingPreset": {
+          "type": "string",
+          "enum": [
+            "daylight",
+            "hdri_environment",
+            "area_lights",
+            "under_cabinet_led",
+            "ceiling_lights",
+            "warm_ambient"
+          ]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["queued", "preparing_scene", "rendering", "uploading", "completed", "failed"]
+        },
+        "progressPct": { "type": "number" },
+        "statusMessage": { "type": "string", "maxLength": 1000 },
+        "outputStoragePath": { "type": "string", "maxLength": 500 },
+        "outputDownloadUrl": { "type": "string", "maxLength": 1000 },
+        "workerDevice": { "type": "string", "enum": ["CPU", "CUDA", "OPTIX"] },
+        "renderDurationSec": { "type": "number" },
+        "attempts": { "type": "integer" },
+        "dispatchState": { "type": "string", "enum": ["dispatched", "awaiting_cloud_worker", "failed"] },
+        "errorDetails": { "type": "string", "maxLength": 2000 },
+        "createdBy": { "type": "string", "maxLength": 120 },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "completedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "renderJobId",
+        "projectId",
+        "projectName",
+        "storeId",
+        "designVersion",
+        "glbStoragePath",
+        "manifestStoragePath",
+        "qualityPreset",
+        "resolution",
+        "samples",
+        "cameraPreset",
+        "lightingPreset",
+        "status",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -555,6 +635,10 @@
     "/designStudioProjects/{projectId}/revisions/{revisionId}": {
       "schema": "DesignStudioRevision",
       "description": "Immutable design studio scene revisions"
+    },
+    "/renderJobs/{jobId}": {
+      "schema": "RenderJob",
+      "description": "Blender Cycles cloud render jobs, real-time statuses and output gallery links"
     },
     "/quotations/{quoteId}": {
       "schema": "Quotation",

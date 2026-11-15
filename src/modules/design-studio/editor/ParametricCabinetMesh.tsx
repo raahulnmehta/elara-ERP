@@ -90,6 +90,14 @@ export function ParametricCabinetMesh({
         return (
           <mesh
             key={part.id}
+            name={part.id}
+            userData={{
+              elaraObjectId: object.id,
+              elaraObjectName: object.name,
+              elaraCategory: object.category,
+              elaraPartRole: part.role,
+              elaraMaterialSlot: part.materialSlot,
+            }}
             position={[mmToMeters(part.offsetMm.x), mmToMeters(part.offsetMm.y), mmToMeters(part.offsetMm.z)]}
             rotation={rot}
             castShadow

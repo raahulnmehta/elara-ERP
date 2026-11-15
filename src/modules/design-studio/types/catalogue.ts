@@ -31,6 +31,7 @@ export interface MaterialSpec {
   opacity?: number;
   transparent?: boolean;
   proceduralPattern: ProceduralPattern;
+  pbrClass?: string;
   ratePerSqFtPaise: number;
 }
 

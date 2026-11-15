@@ -12,6 +12,7 @@ import { metersToMm, mmToMeters, snapMm } from '../utils/units';
 
 interface KitchenViewport3DProps {
   onRegisterSnapshot?: (captureFn: () => string | undefined) => void;
+  onRegisterSceneRefs?: (getter: () => { scene: THREE.Scene | null; camera: THREE.Camera | null }) => void;
 }
 
 function detectSoftwareWebGL(): boolean {
@@ -149,7 +150,7 @@ function CameraPresetController({
   return null;
 }
 
-export function KitchenViewport3D({ onRegisterSnapshot }: KitchenViewport3DProps) {
+export function KitchenViewport3D({ onRegisterSnapshot, onRegisterSceneRefs }: KitchenViewport3DProps) {
   const scene = useStudioStore((s) => s.scene);
   const selectedObjectId = useStudioStore((s) => s.selectedObjectId);
   const hoveredObjectId = useStudioStore((s) => s.hoveredObjectId);
@@ -167,6 +168,8 @@ export function KitchenViewport3D({ onRegisterSnapshot }: KitchenViewport3DProps
   const orbitRef = useRef<OrbitControlsImpl | null>(null);
   const objectGroupRefs = useRef<Map<string, THREE.Group>>(new Map());
   const glCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const threeSceneRef = useRef<THREE.Scene | null>(null);
+  const threeCameraRef = useRef<THREE.Camera | null>(null);
   const [selectedGroup, setSelectedGroup] = useState<THREE.Group | null>(null);
   const [contextLost, setContextLost] = useState(false);
 
@@ -200,6 +203,14 @@ export function KitchenViewport3D({ onRegisterSnapshot }: KitchenViewport3DProps
       }
     });
   }, [onRegisterSnapshot]);
+
+  useEffect(() => {
+    if (!onRegisterSceneRefs) return;
+    onRegisterSceneRefs(() => ({
+      scene: threeSceneRef.current,
+      camera: threeCameraRef.current,
+    }));
+  }, [onRegisterSceneRefs]);
 
   const selectedObj = useMemo(
     () => scene.objects.find((o) => o.id === selectedObjectId) || null,
@@ -250,8 +261,10 @@ export function KitchenViewport3D({ onRegisterSnapshot }: KitchenViewport3DProps
           powerPreference: 'high-performance',
         }}
         onPointerMissed={() => selectObject(null)}
-        onCreated={({ gl }) => {
+        onCreated={({ gl, scene: threeScene, camera: threeCamera }) => {
           glCanvasRef.current = gl.domElement;
+          threeSceneRef.current = threeScene;
+          threeCameraRef.current = threeCamera;
           gl.domElement.addEventListener('webglcontextlost', (e) => {
             e.preventDefault();
             setContextLost(true);

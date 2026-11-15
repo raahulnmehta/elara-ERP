@@ -58,6 +58,7 @@ export function AssetLibraryPanel() {
   const selectObject = useStudioStore((s) => s.selectObject);
   const updateObjectMetadata = useStudioStore((s) => s.updateObjectMetadata);
   const loadSampleKitchen = useStudioStore((s) => s.loadSampleKitchen);
+  const loadPhase10Kitchen = useStudioStore((s) => s.loadPhase10Kitchen);
 
   const filteredItems = useMemo(() => {
     return KITCHEN_CATALOGUE_ITEMS.filter((item) => {
@@ -170,14 +171,20 @@ export function AssetLibraryPanel() {
             ))}
           </div>
 
-          {/* Sample Kitchen Quick Action */}
-          <div className="p-3 border-t border-slate-200 bg-slate-50">
+          {/* Sample Kitchen Quick Actions */}
+          <div className="p-3 border-t border-slate-200 bg-slate-50 space-y-1.5">
+            <button
+              onClick={loadPhase10Kitchen}
+              className="w-full flex items-center justify-center gap-1.5 py-2 px-3 rounded-md bg-slate-900 hover:bg-slate-800 text-amber-300 text-xs font-semibold transition-colors"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+              Beige Gloss + Gola 12×6 ft Spec
+            </button>
             <button
               onClick={loadSampleKitchen}
-              className="w-full flex items-center justify-center gap-1.5 py-2 px-3 rounded-md bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-900 text-xs font-semibold transition-colors"
+              className="w-full flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-md bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-900 text-[11px] font-semibold transition-colors"
             >
-              <Sparkles className="w-3.5 h-3.5 text-amber-600" />
-              Reset to Sample 3658×1829 Kitchen
+              Reset to Cashmere Sample Kitchen
             </button>
           </div>
         </>

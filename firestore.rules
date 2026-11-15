@@ -214,5 +214,34 @@ service cloud.firestore {
         allow update, delete: if false; // Revisions are immutable design snapshots
       }
     }
+
+    // 22. Blender Cycles Cloud Render Jobs
+    match /renderJobs/{jobId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn()
+        && isValidId(jobId)
+        && incoming().renderJobId == jobId
+        && incoming().projectId is string && incoming().projectId.size() > 0 && incoming().projectId.size() <= 128
+        && incoming().storeId is string && incoming().storeId.size() <= 64
+        && incoming().designVersion is int && incoming().designVersion >= 1
+        && incoming().qualityPreset in ['draft', 'professional', 'ultra']
+        && incoming().status == 'queued'
+        && incoming().samples is int && incoming().samples >= 16 && incoming().samples <= 1024
+        && incoming().resolution is map
+        && incoming().resolution.width is int && incoming().resolution.height is int
+        && incoming().glbStoragePath is string
+        && incoming().manifestStoragePath is string
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt is timestamp
+        && incoming().updatedAt is timestamp;
+      allow update: if isSignedIn()
+        && isValidId(jobId)
+        && incoming().renderJobId == existing().renderJobId
+        && incoming().projectId == existing().projectId
+        && incoming().createdAt == existing().createdAt
+        && incoming().status in ['queued', 'preparing_scene', 'rendering', 'uploading', 'completed', 'failed']
+        && (isManagement() || existing().createdByUid == request.auth.uid);
+      allow delete: if isManagement();
+    }
   }
 }

@@ -3,7 +3,33 @@ import { MaterialSpec, MaterialSlot, ProceduralPattern } from '../types/catalogu
 import { CabinetConfig } from '../types/scene';
 
 export const MATERIAL_CATALOGUE: MaterialSpec[] = [
-  // Shutters
+  // Shutters — Acrylic, PU, Veneer, Laminate, Woodgrain, Glass
+  {
+    id: 'shutter_beige_high_gloss_acrylic',
+    name: 'Beige High-Gloss Acrylic',
+    category: 'shutter',
+    colorHex: '#e5d8c5',
+    secondaryHex: '#d9c9b2',
+    roughness: 0.08,
+    metalness: 0.04,
+    clearcoat: 0.96,
+    proceduralPattern: 'solid',
+    pbrClass: 'beige_high_gloss_acrylic',
+    ratePerSqFtPaise: 175000,
+  },
+  {
+    id: 'shutter_matte_acrylic',
+    name: 'Warm Pebble Matte Acrylic',
+    category: 'shutter',
+    colorHex: '#cfc6b8',
+    secondaryHex: '#c2b8a8',
+    roughness: 0.56,
+    metalness: 0.02,
+    clearcoat: 0.05,
+    proceduralPattern: 'solid',
+    pbrClass: 'matte_acrylic',
+    ratePerSqFtPaise: 155000,
+  },
   {
     id: 'shutter_cashmere_matte',
     name: 'Cashmere Suede Matte (PU)',
@@ -14,6 +40,7 @@ export const MATERIAL_CATALOGUE: MaterialSpec[] = [
     metalness: 0.04,
     clearcoat: 0.1,
     proceduralPattern: 'solid',
+    pbrClass: 'pu',
     ratePerSqFtPaise: 145000,
   },
   {
@@ -114,7 +141,20 @@ export const MATERIAL_CATALOGUE: MaterialSpec[] = [
     ratePerSqFtPaise: 105000,
   },
 
-  // Countertops
+  // Countertops — Quartz & Marble
+  {
+    id: 'top_pure_white_quartz',
+    name: 'Pure White Sparkle Quartz',
+    category: 'countertop',
+    colorHex: '#f6f5f2',
+    secondaryHex: '#e6e4de',
+    roughness: 0.14,
+    metalness: 0.03,
+    clearcoat: 0.72,
+    proceduralPattern: 'calacatta_quartz',
+    pbrClass: 'quartz',
+    ratePerSqFtPaise: 60000,
+  },
   {
     id: 'top_calacatta_quartz',
     name: 'Calacatta Gold Quartz',
@@ -125,7 +165,21 @@ export const MATERIAL_CATALOGUE: MaterialSpec[] = [
     metalness: 0.04,
     clearcoat: 0.65,
     proceduralPattern: 'calacatta_quartz',
+    pbrClass: 'quartz',
     ratePerSqFtPaise: 62000,
+  },
+  {
+    id: 'top_statuario_marble',
+    name: 'Italian Statuario Marble',
+    category: 'countertop',
+    colorHex: '#f4f2ee',
+    secondaryHex: '#8d9196',
+    roughness: 0.15,
+    metalness: 0.02,
+    clearcoat: 0.75,
+    proceduralPattern: 'calacatta_quartz',
+    pbrClass: 'marble',
+    ratePerSqFtPaise: 78000,
   },
   {
     id: 'top_pietra_grey_quartz',
@@ -137,10 +191,11 @@ export const MATERIAL_CATALOGUE: MaterialSpec[] = [
     metalness: 0.05,
     clearcoat: 0.55,
     proceduralPattern: 'calacatta_quartz',
+    pbrClass: 'quartz',
     ratePerSqFtPaise: 58000,
   },
 
-  // Hardware
+  // Hardware & Metals — Brass, Aluminium, Steel, Chrome
   {
     id: 'hw_brushed_brass',
     name: 'Brushed Champagne Brass',
@@ -150,28 +205,55 @@ export const MATERIAL_CATALOGUE: MaterialSpec[] = [
     roughness: 0.3,
     metalness: 0.88,
     proceduralPattern: 'brushed_metal',
+    pbrClass: 'brass',
+    ratePerSqFtPaise: 0,
+  },
+  {
+    id: 'hw_anodized_aluminium',
+    name: 'Anodized Champagne Aluminium (Gola)',
+    category: 'hardware',
+    colorHex: '#c4bfb6',
+    secondaryHex: '#a59f94',
+    roughness: 0.26,
+    metalness: 0.9,
+    proceduralPattern: 'brushed_metal',
+    pbrClass: 'aluminium',
     ratePerSqFtPaise: 0,
   },
   {
     id: 'hw_matte_black',
-    name: 'Anodized Matte Black',
+    name: 'Anodized Matte Black Aluminium',
     category: 'hardware',
     colorHex: '#1f2226',
     secondaryHex: '#121417',
     roughness: 0.44,
     metalness: 0.72,
     proceduralPattern: 'brushed_metal',
+    pbrClass: 'aluminium',
     ratePerSqFtPaise: 0,
   },
   {
     id: 'hw_brushed_steel',
-    name: 'SS304 Brushed Steel',
+    name: 'SS304 Brushed Stainless Steel',
     category: 'hardware',
     colorHex: '#b8bec6',
     secondaryHex: '#8d949e',
     roughness: 0.28,
-    metalness: 0.9,
+    metalness: 0.92,
     proceduralPattern: 'brushed_metal',
+    pbrClass: 'stainless_steel',
+    ratePerSqFtPaise: 0,
+  },
+  {
+    id: 'hw_polished_chrome',
+    name: 'Polished Architectural Chrome',
+    category: 'hardware',
+    colorHex: '#e2e6eb',
+    secondaryHex: '#cfd5dd',
+    roughness: 0.06,
+    metalness: 0.98,
+    proceduralPattern: 'solid',
+    pbrClass: 'chrome',
     ratePerSqFtPaise: 0,
   },
 
@@ -371,8 +453,9 @@ export function getMaterialFromSpec(spec: MaterialSpec, repeatX = 1, repeatY = 1
   let mat: THREE.Material;
   if (spec.clearcoat || spec.transparent) {
     mat = new THREE.MeshPhysicalMaterial({
+      name: spec.id,
       color: map ? '#ffffff' : spec.colorHex,
-      map: map || undefined,
+      ...(map ? { map } : {}),
       roughness: spec.roughness,
       metalness: spec.metalness,
       clearcoat: spec.clearcoat ?? 0,
@@ -382,12 +465,19 @@ export function getMaterialFromSpec(spec: MaterialSpec, repeatX = 1, repeatY = 1
     });
   } else {
     mat = new THREE.MeshStandardMaterial({
+      name: spec.id,
       color: map ? '#ffffff' : spec.colorHex,
-      map: map || undefined,
+      ...(map ? { map } : {}),
       roughness: spec.roughness,
       metalness: spec.metalness,
     });
   }
+
+  mat.userData = {
+    elaraMaterialId: spec.id,
+    elaraMaterialName: spec.name,
+    pbrClass: spec.pbrClass || spec.category,
+  };
 
   materialCache.set(cacheKey, mat);
   return mat;
@@ -414,29 +504,29 @@ export function resolvePartMaterial(slot: MaterialSlot, config: CabinetConfig): 
     case 'appliance_body': {
       const key = 'builtin_appliance_steel';
       if (!materialCache.has(key)) {
-        materialCache.set(
-          key,
-          new THREE.MeshStandardMaterial({
-            color: '#2c323b',
-            roughness: 0.3,
-            metalness: 0.78,
-          })
-        );
+        const m = new THREE.MeshStandardMaterial({
+          name: 'builtin_appliance_steel',
+          color: '#2c323b',
+          roughness: 0.3,
+          metalness: 0.78,
+        });
+        m.userData = { elaraMaterialId: 'hw_brushed_steel', pbrClass: 'stainless_steel' };
+        materialCache.set(key, m);
       }
       return materialCache.get(key)!;
     }
     case 'glass_dark': {
       const key = 'builtin_glass_dark';
       if (!materialCache.has(key)) {
-        materialCache.set(
-          key,
-          new THREE.MeshPhysicalMaterial({
-            color: '#11161d',
-            roughness: 0.08,
-            metalness: 0.25,
-            clearcoat: 0.95,
-          })
-        );
+        const m = new THREE.MeshPhysicalMaterial({
+          name: 'builtin_glass_dark',
+          color: '#11161d',
+          roughness: 0.08,
+          metalness: 0.25,
+          clearcoat: 0.95,
+        });
+        m.userData = { elaraMaterialId: 'shutter_fluted_bronze_glass', pbrClass: 'glass' };
+        materialCache.set(key, m);
       }
       return materialCache.get(key)!;
     }
@@ -444,14 +534,14 @@ export function resolvePartMaterial(slot: MaterialSlot, config: CabinetConfig): 
     default: {
       const key = 'builtin_accent_amber';
       if (!materialCache.has(key)) {
-        materialCache.set(
-          key,
-          new THREE.MeshStandardMaterial({
-            color: '#c8a35a',
-            roughness: 0.35,
-            metalness: 0.85,
-          })
-        );
+        const m = new THREE.MeshStandardMaterial({
+          name: 'builtin_accent_amber',
+          color: '#c8a35a',
+          roughness: 0.35,
+          metalness: 0.85,
+        });
+        m.userData = { elaraMaterialId: 'hw_brushed_brass', pbrClass: 'brass' };
+        materialCache.set(key, m);
       }
       return materialCache.get(key)!;
     }

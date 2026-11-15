@@ -1037,6 +1037,131 @@ app.post('/api/integrations/sync', async (req: Request, res: Response) => {
   }
 });
 
+// Verify Firebase ID token cleanly on the server without exposing credentials to React
+async function verifyFirebaseIdToken(authHeader?: string): Promise<{ uid: string; email?: string }> {
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    throw new Error('Missing Firebase Authorization Bearer token');
+  }
+  const idToken = authHeader.slice(7).trim();
+  if (!idToken) {
+    throw new Error('Empty Firebase ID token');
+  }
+
+  let apiKey = process.env.VITE_FIREBASE_API_KEY || process.env.FIREBASE_API_KEY || '';
+  if (!apiKey) {
+    try {
+      const fs = await import('fs');
+      const cfgPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
+      const rawCfg = JSON.parse(fs.readFileSync(cfgPath, 'utf-8'));
+      apiKey = rawCfg.apiKey || '';
+    } catch {
+      apiKey = '';
+    }
+  }
+
+  if (!apiKey) {
+    throw new Error('Server Firebase API key unavailable for token verification');
+  }
+
+  const verifyResp = await fetch(
+    `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ idToken }),
+    }
+  );
+  const verifyData: any = await verifyResp.json().catch(() => ({}));
+  if (!verifyResp.ok || !Array.isArray(verifyData.users) || verifyData.users.length === 0) {
+    throw new Error('Invalid or expired Firebase authentication token');
+  }
+  const user = verifyData.users[0];
+  return { uid: user.localId, email: user.email };
+}
+
+// Blender Cycles Cloud Render Dispatcher Proxy
+app.post('/api/render/dispatch', async (req: Request, res: Response) => {
+  try {
+    const caller = await verifyFirebaseIdToken(req.headers.authorization);
+    const {
+      renderJobId,
+      projectId,
+      designVersion,
+      qualityPreset,
+      width,
+      height,
+      samples,
+      glbStoragePath,
+      manifestStoragePath,
+    } = req.body || {};
+
+    if (!renderJobId || !projectId || !glbStoragePath || !manifestStoragePath) {
+      return res.status(400).json({
+        dispatched: false,
+        error: 'renderJobId, projectId, glbStoragePath, and manifestStoragePath are required',
+      });
+    }
+
+    const cloudFunctionUrl = process.env.CLOUD_FUNCTION_DISPATCH_URL;
+    if (cloudFunctionUrl) {
+      const upstream = await fetch(cloudFunctionUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: req.headers.authorization as string,
+        },
+        body: JSON.stringify({
+          renderJobId,
+          projectId,
+          designVersion,
+          qualityPreset,
+          width,
+          height,
+          samples,
+          requestedByUid: caller.uid,
+          requestedByEmail: caller.email,
+        }),
+      });
+      const upstreamData: any = await upstream.json().catch(() => ({}));
+      if (!upstream.ok) {
+        return res.status(upstream.status).json({
+          dispatched: false,
+          message: upstreamData?.error || upstreamData?.message || 'Cloud dispatcher rejected request',
+        });
+      }
+      return res.json({
+        dispatched: true,
+        renderJobId,
+        taskName: upstreamData.taskName,
+        message: upstreamData.message || 'Dispatched to Cloud Tasks -> Cloud Run Blender Cycles job.',
+      });
+    }
+
+    return res.json({
+      dispatched: false,
+      awaitingCloudSetup: true,
+      renderJobId,
+      message:
+        'GLB + manifest uploaded and Firestore job queued. Deploy /functions & /render-engine to Cloud Run Jobs and set CLOUD_FUNCTION_DISPATCH_URL to execute automated Cycles renders.',
+    });
+  } catch (err: any) {
+    const status = /token|authorization/i.test(err?.message || '') ? 401 : 500;
+    return res.status(status).json({
+      dispatched: false,
+      message: err?.message || 'Failed to dispatch render job',
+    });
+  }
+});
+
+app.get('/api/render/health', (_req: Request, res: Response) => {
+  res.json({
+    ok: true,
+    cloudDispatchConfigured: Boolean(process.env.CLOUD_FUNCTION_DISPATCH_URL),
+    workerImageSource: '/render-engine/Dockerfile',
+    functionsSource: '/functions/src/index.ts',
+  });
+});
+
 // Setup Vite in Dev or Static files in Prod
 async function startServer() {
   const httpServer = http.createServer(app);

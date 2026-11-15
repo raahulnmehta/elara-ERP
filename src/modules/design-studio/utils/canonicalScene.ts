@@ -285,6 +285,59 @@ export function createSample3658x1829KitchenScene(): DesignSceneV1 {
   };
 }
 
+/**
+ * Phase 10 Cycles Render Reference Kitchen (12 ft × 6 ft = 3658 × 1829 mm):
+ * - High-gloss beige acrylic shutters (shutter_beige_high_gloss_acrylic)
+ * - Anodized Gola handle channel profiles
+ * - Hettich InnoTech drawer systems (3-drawer + hob 2-drawer)
+ * - Pure White Quartz countertop (top_pure_white_quartz)
+ * - Tall oven tower + French-door fridge + fluted wall cabinets for under-cabinet LED strips
+ */
+export function createPhase10TestKitchenScene(): DesignSceneV1 {
+  const base = createSample3658x1829KitchenScene();
+  return {
+    ...base,
+    lighting: 'warm_architectural',
+    objects: base.objects.map((obj) => {
+      const nextName =
+        obj.id === 'obj_base_600_demo'
+          ? 'Hettich InnoTech 3-Drawer Base (600mm)'
+          : obj.id === 'obj_hob_900_demo'
+            ? 'Hettich InnoTech Hob 2-Drawer Unit (900mm)'
+            : obj.name;
+
+      return {
+        ...obj,
+        name: nextName,
+        cabinetConfig: {
+          ...obj.cabinetConfig,
+          doorStyle: obj.id === 'obj_wall_900_center_demo' ? 'fluted_glass' : 'slab',
+          handleStyle:
+            obj.category === 'appliance' || obj.category === 'countertop'
+              ? obj.cabinetConfig.handleStyle
+              : 'gola_profile',
+          shutterMaterialId:
+            obj.id === 'obj_wall_900_center_demo'
+              ? 'shutter_fluted_bronze_glass'
+              : obj.category === 'appliance'
+                ? 'shutter_obsidian_acrylic'
+                : 'shutter_beige_high_gloss_acrylic',
+          countertopMaterialId: 'top_pure_white_quartz',
+          hardwareFinishId:
+            obj.category === 'sink_unit' || obj.category === 'appliance'
+              ? 'hw_brushed_steel'
+              : 'hw_anodized_aluminium',
+        },
+      };
+    }),
+    metadata: {
+      spaceType: 'modular_kitchen',
+      presetSource: 'elara_phase10_cycles_3658x1829_beige_gloss',
+      updatedAt: new Date().toISOString(),
+    },
+  };
+}
+
 export function createSceneObjectFromCatalogue(
   item: CatalogueItem,
   existingObjects: SceneObject[],

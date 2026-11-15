@@ -1,0 +1,34 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // 3D scene inputs exported by authenticated ERP designers (GLB + manifest JSON)
+    match /render-inputs/{projectId}/{designVersion}/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn()
+        && request.resource.size < 100 * 1024 * 1024;
+    }
+
+    // Photorealistic Cycles PNG outputs uploaded by Cloud Run worker (service account)
+    // Authenticated ERP users can read & download rendered images cleanly
+    match /render-outputs/{projectId}/{designVersion}/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if false; // Written exclusively by privileged Cloud Run worker via Admin SDK / GCS
+    }
+
+    // Design Studio thumbnails & scene JSON snapshots
+    match /design-studio/{projectId}/{allPaths=**} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn()
+        && request.resource.size < 50 * 1024 * 1024;
+    }
+
+    // Deny everything else by default
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

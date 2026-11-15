@@ -15,6 +15,7 @@ import { CatalogueItem } from '../types/catalogue';
 import {
   cloneScene,
   createEmptyKitchenScene,
+  createPhase10TestKitchenScene,
   createSample3658x1829KitchenScene,
   createSceneObjectFromCatalogue,
 } from '../utils/canonicalScene';
@@ -45,6 +46,7 @@ interface StudioState {
   setRevisions: (revisions: DesignStudioRevision[]) => void;
   setSceneFromProject: (scene: DesignSceneV1, markClean?: boolean) => void;
   loadSampleKitchen: () => void;
+  loadPhase10Kitchen: () => void;
   resetBlankKitchen: (roomOverride?: Partial<RoomConfig>) => void;
   setIsSaving: (saving: boolean) => void;
   markSaved: (updatedProject?: DesignStudioProject) => void;
@@ -120,6 +122,17 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       historyPast: pushHistory(state.historyPast, state.scene),
       historyFuture: [],
       scene: createSample3658x1829KitchenScene(),
+      selectedObjectId: null,
+      isDirty: true,
+      cameraPreset: 'perspective',
+      cameraTrigger: state.cameraTrigger + 1,
+    })),
+
+  loadPhase10Kitchen: () =>
+    set((state) => ({
+      historyPast: pushHistory(state.historyPast, state.scene),
+      historyFuture: [],
+      scene: createPhase10TestKitchenScene(),
       selectedObjectId: null,
       isDirty: true,
       cameraPreset: 'perspective',

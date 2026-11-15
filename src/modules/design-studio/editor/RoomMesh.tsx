@@ -48,6 +48,8 @@ export function RoomMesh({ room, showMeasurements, onFloorClick }: RoomMeshProps
     <group name="kitchen-room-shell">
       {/* Main Architectural Floor Slab */}
       <mesh
+        name="room_floor_slab"
+        userData={{ elaraCategory: 'room_floor', elaraMaterialId: room.floorMaterialId }}
         position={[0, -0.025, 0]}
         receiveShadow
         material={floorMaterial}
@@ -61,6 +63,8 @@ export function RoomMesh({ room, showMeasurements, onFloorClick }: RoomMeshProps
 
       {/* Back Structural Wall (along X axis at z = -W/2) */}
       <mesh
+        name="room_wall_back"
+        userData={{ elaraCategory: 'room_wall', elaraMaterialId: room.wallMaterialId }}
         position={[0, H / 2, zMin - wallT / 2]}
         receiveShadow
         castShadow
@@ -75,6 +79,8 @@ export function RoomMesh({ room, showMeasurements, onFloorClick }: RoomMeshProps
 
       {/* Left Architectural Return Wall (along Z axis at x = -L/2) */}
       <mesh
+        name="room_wall_left"
+        userData={{ elaraCategory: 'room_wall', elaraMaterialId: room.wallMaterialId }}
         position={[xMin - wallT / 2, H / 2, 0]}
         receiveShadow
         castShadow
@@ -88,17 +94,17 @@ export function RoomMesh({ room, showMeasurements, onFloorClick }: RoomMeshProps
       </mesh>
 
       {/* Low Architectural Cutaway Curb on Right Edge so room bounds are unmistakable */}
-      <mesh position={[xMax + 0.02, 0.06, 0]} receiveShadow material={wallMaterial}>
+      <mesh name="room_wall_curb_right" userData={{ elaraCategory: 'room_wall', elaraMaterialId: room.wallMaterialId }} position={[xMax + 0.02, 0.06, 0]} receiveShadow material={wallMaterial}>
         <boxGeometry args={[0.04, 0.12, W]} />
       </mesh>
 
       {/* Subtle Wall Skirting along Back & Left Walls */}
       {skirtH > 0 && (
         <>
-          <mesh position={[0, skirtH / 2, zMin + 0.008]} receiveShadow material={skirtingMaterial}>
+          <mesh name="room_skirting_back" position={[0, skirtH / 2, zMin + 0.008]} receiveShadow material={skirtingMaterial}>
             <boxGeometry args={[L, skirtH, 0.016]} />
           </mesh>
-          <mesh position={[xMin + 0.008, skirtH / 2, 0]} receiveShadow material={skirtingMaterial}>
+          <mesh name="room_skirting_left" position={[xMin + 0.008, skirtH / 2, 0]} receiveShadow material={skirtingMaterial}>
             <boxGeometry args={[0.016, skirtH, W]} />
           </mesh>
         </>
@@ -107,10 +113,10 @@ export function RoomMesh({ room, showMeasurements, onFloorClick }: RoomMeshProps
       {/* Optional Architectural Ceiling Cornice Molding */}
       {room.ceilingCornice && (
         <>
-          <mesh position={[0, H - 0.03, zMin + 0.02]} material={corniceMaterial}>
+          <mesh name="room_cornice_back" position={[0, H - 0.03, zMin + 0.02]} material={corniceMaterial}>
             <boxGeometry args={[L, 0.06, 0.04]} />
           </mesh>
-          <mesh position={[xMin + 0.02, H - 0.03, 0]} material={corniceMaterial}>
+          <mesh name="room_cornice_left" position={[xMin + 0.02, H - 0.03, 0]} material={corniceMaterial}>
             <boxGeometry args={[0.04, 0.06, W]} />
           </mesh>
         </>

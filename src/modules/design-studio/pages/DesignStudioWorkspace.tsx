@@ -1,18 +1,23 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import * as THREE from 'three';
 import { Customer, Lead, Project, Store } from '../../../types/erp';
 import { AppUser } from '../../../types/auth';
 import { AssetLibraryPanel } from '../components/AssetLibraryPanel';
 import { BoqExportModal } from '../components/BoqExportModal';
 import { ProjectManagerModal } from '../components/ProjectManagerModal';
 import { PropertiesInspector } from '../components/PropertiesInspector';
+import { RenderGalleryModal } from '../components/RenderGalleryModal';
+import { RenderStudioModal } from '../components/RenderStudioModal';
 import { StudioTopToolbar } from '../components/StudioTopToolbar';
 import { KitchenViewport3D } from '../editor/KitchenViewport3D';
+import { subscribeToRenderJobs } from '../rendering/renderService';
 import {
   getSavedActiveProjectId,
   loadStudioProject,
   saveStudioProject,
 } from '../services/studioFirebaseService';
 import { useStudioStore } from '../store/useStudioStore';
+import { RenderJobRecord } from '../types/render';
 
 interface DesignStudioWorkspaceProps {
   stores: Store[];
@@ -34,9 +39,13 @@ export function DesignStudioWorkspace({
   const [projectModalOpen, setProjectModalOpen] = useState(false);
   const [projectModalTab, setProjectModalTab] = useState<'projects' | 'new' | 'revisions'>('projects');
   const [boqModalOpen, setBoqModalOpen] = useState(false);
+  const [renderModalOpen, setRenderModalOpen] = useState(false);
+  const [galleryModalOpen, setGalleryModalOpen] = useState(false);
+  const [allRenderJobs, setAllRenderJobs] = useState<RenderJobRecord[]>([]);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   const snapshotFnRef = useRef<(() => string | undefined) | null>(null);
+  const sceneRefsGetterRef = useRef<(() => { scene: THREE.Scene | null; camera: THREE.Camera | null }) | null>(null);
 
   const activeProject = useStudioStore((s) => s.activeProject);
   const scene = useStudioStore((s) => s.scene);
@@ -78,6 +87,39 @@ export function DesignStudioWorkspace({
       cancelled = true;
     };
   }, [setActiveProject, markSaved]);
+
+  // Subscribe to real-time Blender Cycles renderJobs when authenticated
+  useEffect(() => {
+    if (!currentUser) return;
+    let unsub: (() => void) | undefined;
+    try {
+      unsub = subscribeToRenderJobs(
+        null,
+        (jobs) => setAllRenderJobs(jobs),
+        () => {
+          // Keep gracefully empty if index or auth pending
+        }
+      );
+    } catch {
+      // Ignore if offline
+    }
+    return () => {
+      if (unsub) unsub();
+    };
+  }, [currentUser]);
+
+  const projectRenderJobs = useMemo(() => {
+    if (!activeProject) return allRenderJobs;
+    return allRenderJobs.filter((j) => j.projectId === activeProject.id);
+  }, [allRenderJobs, activeProject]);
+
+  const activeRenderCount = useMemo(
+    () =>
+      projectRenderJobs.filter((j) =>
+        ['queued', 'preparing_scene', 'rendering', 'uploading'].includes(j.status)
+      ).length,
+    [projectRenderJobs]
+  );
 
   // Studio Keyboard Shortcuts
   useEffect(() => {
@@ -147,6 +189,13 @@ export function DesignStudioWorkspace({
     }
   }, [activeProject, scene, captureSnapshot, setIsSaving, markSaved, showToast]);
 
+  const getThreeRefs = useCallback(() => {
+    if (sceneRefsGetterRef.current) {
+      return sceneRefsGetterRef.current();
+    }
+    return { scene: null, camera: null };
+  }, []);
+
   return (
     <div className="flex flex-col w-full h-full overflow-hidden bg-slate-100 relative">
       <StudioTopToolbar
@@ -155,6 +204,10 @@ export function DesignStudioWorkspace({
           setProjectModalOpen(true);
         }}
         onOpenBoqModal={() => setBoqModalOpen(true)}
+        onOpenRenderModal={() => setRenderModalOpen(true)}
+        onOpenGalleryModal={() => setGalleryModalOpen(true)}
+        renderJobCount={projectRenderJobs.length}
+        activeRenderCount={activeRenderCount}
         onSaveProject={handleSaveProject}
       />
 
@@ -165,6 +218,9 @@ export function DesignStudioWorkspace({
           <KitchenViewport3D
             onRegisterSnapshot={(fn) => {
               snapshotFnRef.current = fn;
+            }}
+            onRegisterSceneRefs={(getter) => {
+              sceneRefsGetterRef.current = getter;
             }}
           />
 
@@ -192,6 +248,24 @@ export function DesignStudioWorkspace({
       />
 
       <BoqExportModal isOpen={boqModalOpen} onClose={() => setBoqModalOpen(false)} />
+
+      <RenderStudioModal
+        isOpen={renderModalOpen}
+        onClose={() => setRenderModalOpen(false)}
+        onOpenGallery={() => setGalleryModalOpen(true)}
+        getThreeRefs={getThreeRefs}
+        activeJobs={allRenderJobs}
+        storeIdFallback={selectedStoreId !== 'all' ? selectedStoreId : 'store_blr'}
+      />
+
+      <RenderGalleryModal
+        isOpen={galleryModalOpen}
+        onClose={() => setGalleryModalOpen(false)}
+        onOpenNewRender={() => setRenderModalOpen(true)}
+        projectJobs={projectRenderJobs}
+        allJobs={allRenderJobs}
+        currentProjectName={activeProject?.name}
+      />
     </div>
   );
 }

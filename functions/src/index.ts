@@ -1,0 +1,254 @@
+import { onRequest } from 'firebase-functions/v2/https';
+import * as logger from 'firebase-functions/logger';
+import { initializeApp, getApps } from 'firebase-admin/app';
+import { getAuth } from 'firebase-admin/auth';
+import { getFirestore, FieldValue } from 'firebase-admin/firestore';
+import { CloudTasksClient } from '@google-cloud/tasks';
+import { GoogleAuth } from 'google-auth-library';
+
+const PROJECT_ID = process.env.FIREBASE_PROJECT_ID || process.env.GCLOUD_PROJECT || 'civic-period-58kj5';
+const FIRESTORE_DB_ID =
+  process.env.FIRESTORE_DATABASE_ID || 'ai-studio-elaralivingerp-433b0c09-94ae-46bf-bf85-a3c86ecc69d9';
+const REGION = process.env.GCP_REGION || 'asia-south1';
+const TASKS_QUEUE = process.env.CLOUD_TASKS_QUEUE || 'elara-cycles-render-queue';
+const CLOUD_RUN_JOB_CPU = process.env.CLOUD_RUN_RENDER_JOB_CPU || 'elara-cycles-render-cpu';
+const CLOUD_RUN_JOB_GPU = process.env.CLOUD_RUN_RENDER_JOB_GPU || 'elara-cycles-render-gpu';
+const TASKS_OIDC_SA =
+  process.env.CLOUD_TASKS_OIDC_SERVICE_ACCOUNT ||
+  `elara-cycles-dispatcher@${PROJECT_ID}.iam.gserviceaccount.com`;
+
+if (getApps().length === 0) {
+  initializeApp({ projectId: PROJECT_ID });
+}
+
+const db = getFirestore(FIRESTORE_DB_ID);
+const tasksClient = new CloudTasksClient();
+const googleAuth = new GoogleAuth({
+  scopes: ['https://www.googleapis.com/auth/cloud-platform'],
+});
+
+interface DispatchPayload {
+  renderJobId: string;
+  qualityPreset?: 'draft' | 'professional' | 'ultra';
+}
+
+async function verifyFirebaseBearer(authHeader?: string) {
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    throw new Error('Missing Firebase Authorization Bearer token');
+  }
+  const token = authHeader.slice(7).trim();
+  return getAuth().verifyIdToken(token);
+}
+
+/**
+ * Step 1: Authenticated HTTPS endpoint called by ERP backend proxy (/api/render/dispatch).
+ * Enforces idempotency via Firestore transaction and enqueues a Cloud Task with retries.
+ */
+export const dispatchRenderJob = onRequest({ region: REGION, cors: false }, async (req, res) => {
+  if (req.method !== 'POST') {
+    res.status(405).json({ error: 'Method not allowed' });
+    return;
+  }
+
+  try {
+    const decoded = await verifyFirebaseBearer(req.headers.authorization);
+    const { renderJobId } = (req.body || {}) as DispatchPayload;
+    if (!renderJobId || typeof renderJobId !== 'string') {
+      res.status(400).json({ error: 'renderJobId is required' });
+      return;
+    }
+
+    const jobRef = db.collection('renderJobs').doc(renderJobId);
+    const txResult = await db.runTransaction(async (tx) => {
+      const snap = await tx.get(jobRef);
+      if (!snap.exists) {
+        return { ok: false, code: 404, reason: `Render job '${renderJobId}' not found.` };
+      }
+      const data = snap.data() || {};
+      const activeStatuses = ['preparing_scene', 'rendering', 'uploading', 'completed'];
+      if (activeStatuses.includes(data.status)) {
+        return {
+          ok: false,
+          code: 409,
+          reason: `Job already in status '${data.status}'; duplicate execution blocked.`,
+        };
+      }
+
+      tx.update(jobRef, {
+        status: 'queued',
+        dispatchState: 'dispatched',
+        statusMessage: `Queued in Cloud Tasks by ${decoded.email || decoded.uid}.`,
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+
+      return { ok: true, qualityPreset: data.qualityPreset || 'draft' };
+    });
+
+    if (!txResult.ok) {
+      res.status(txResult.code || 409).json({ dispatched: false, message: txResult.reason });
+      return;
+    }
+
+    const executeTaskUrl =
+      process.env.EXECUTE_RENDER_TASK_URL ||
+      `https://${REGION}-${PROJECT_ID}.cloudfunctions.net/executeRenderTask`;
+
+    const queuePath = tasksClient.queuePath(PROJECT_ID, REGION, TASKS_QUEUE);
+    const taskPayload = Buffer.from(
+      JSON.stringify({
+        renderJobId,
+        qualityPreset: txResult.qualityPreset,
+      })
+    ).toString('base64');
+
+    const [createdTask] = await tasksClient.createTask({
+      parent: queuePath,
+      task: {
+        httpRequest: {
+          httpMethod: 'POST',
+          url: executeTaskUrl,
+          headers: { 'Content-Type': 'application/json' },
+          body: taskPayload,
+          oidcToken: {
+            serviceAccountEmail: TASKS_OIDC_SA,
+            audience: executeTaskUrl,
+          },
+        },
+      },
+    });
+
+    logger.info('Enqueued Cloud Task for Blender Cycles job', {
+      renderJobId,
+      taskName: createdTask.name,
+    });
+
+    res.status(200).json({
+      dispatched: true,
+      renderJobId,
+      taskName: createdTask.name,
+      message: 'Cloud Task created; triggering Cloud Run Blender Cycles worker.',
+    });
+  } catch (err: any) {
+    logger.error('dispatchRenderJob error', err);
+    res.status(500).json({
+      dispatched: false,
+      error: err?.message || 'Failed to enqueue Cloud Task',
+    });
+  }
+});
+
+/**
+ * Step 2: Cloud Tasks HTTP target that triggers the Google Cloud Run Job for Blender Cycles.
+ */
+export const executeRenderTask = onRequest({ region: REGION, cors: false }, async (req, res) => {
+  if (req.method !== 'POST') {
+    res.status(405).json({ error: 'Method not allowed' });
+    return;
+  }
+
+  const { renderJobId, qualityPreset } = (req.body || {}) as DispatchPayload;
+  if (!renderJobId) {
+    res.status(400).json({ error: 'renderJobId is required' });
+    return;
+  }
+
+  const jobRef = db.collection('renderJobs').doc(renderJobId);
+  const useGpuJob = qualityPreset === 'professional' || qualityPreset === 'ultra';
+  const targetJobName = useGpuJob ? CLOUD_RUN_JOB_GPU : CLOUD_RUN_JOB_CPU;
+
+  try {
+    const snap = await jobRef.get();
+    if (!snap.exists) {
+      res.status(404).json({ error: `Render job ${renderJobId} does not exist.` });
+      return;
+    }
+
+    const currentStatus = snap.data()?.status;
+    if (currentStatus === 'completed' || currentStatus === 'rendering') {
+      res.status(200).json({ skipped: true, reason: `Already ${currentStatus}` });
+      return;
+    }
+
+    const client = await googleAuth.getClient();
+    const runEndpoint = `https://run.googleapis.com/v2/projects/${PROJECT_ID}/locations/${REGION}/jobs/${targetJobName}:run`;
+
+    const response = await client.request({
+      url: runEndpoint,
+      method: 'POST',
+      data: {
+        overrides: {
+          containerOverrides: [
+            {
+              args: [`--job-id=${renderJobId}`],
+            },
+          ],
+        },
+      },
+    });
+
+    await jobRef.update({
+      statusMessage: `Cloud Run Job (${targetJobName}) execution started.`,
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+
+    res.status(200).json({
+      started: true,
+      cloudRunJob: targetJobName,
+      operation: response.data,
+    });
+  } catch (err: any) {
+    logger.error('executeRenderTask Cloud Run launch error', err);
+    await jobRef.update({
+      status: 'failed',
+      dispatchState: 'failed',
+      statusMessage: `Cloud Run Job launch error: ${err?.message || 'unknown error'}`.slice(0, 300),
+      errorDetails: String(err?.message || err).slice(0, 2000),
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+    res.status(500).json({ error: err?.message || 'Failed to run Cloud Run Job' });
+  }
+});
+
+/**
+ * Step 3: Safe retry endpoint for failed Cycles render jobs.
+ */
+export const retryFailedRenderJob = onRequest({ region: REGION, cors: false }, async (req, res) => {
+  if (req.method !== 'POST') {
+    res.status(405).json({ error: 'Method not allowed' });
+    return;
+  }
+
+  try {
+    await verifyFirebaseBearer(req.headers.authorization);
+    const { renderJobId } = (req.body || {}) as DispatchPayload;
+    if (!renderJobId) {
+      res.status(400).json({ error: 'renderJobId required' });
+      return;
+    }
+
+    const jobRef = db.collection('renderJobs').doc(renderJobId);
+    const snap = await jobRef.get();
+    if (!snap.exists) {
+      res.status(404).json({ error: 'Render job not found' });
+      return;
+    }
+
+    const data = snap.data() || {};
+    if (data.status !== 'failed') {
+      res.status(409).json({ error: 'Only failed jobs can be retried.' });
+      return;
+    }
+
+    await jobRef.update({
+      status: 'queued',
+      progressPct: 0,
+      errorDetails: FieldValue.delete(),
+      statusMessage: 'Re-queued manually for retry.',
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+
+    res.status(200).json({ requeued: true, renderJobId });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Retry failed' });
+  }
+});

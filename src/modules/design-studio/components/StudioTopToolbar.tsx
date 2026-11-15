@@ -17,6 +17,8 @@ import {
   Undo2,
   Maximize2,
   PlusSquare,
+  Sparkles,
+  Image as ImageIcon,
 } from 'lucide-react';
 import { useStudioStore } from '../store/useStudioStore';
 import { CameraPreset } from '../types/scene';
@@ -24,12 +26,20 @@ import { CameraPreset } from '../types/scene';
 interface StudioTopToolbarProps {
   onOpenProjectModal: (initialTab?: 'projects' | 'new' | 'revisions') => void;
   onOpenBoqModal: () => void;
+  onOpenRenderModal: () => void;
+  onOpenGalleryModal: () => void;
+  renderJobCount?: number;
+  activeRenderCount?: number;
   onSaveProject: () => void;
 }
 
 export function StudioTopToolbar({
   onOpenProjectModal,
   onOpenBoqModal,
+  onOpenRenderModal,
+  onOpenGalleryModal,
+  renderJobCount = 0,
+  activeRenderCount = 0,
   onSaveProject,
 }: StudioTopToolbarProps) {
   const activeProject = useStudioStore((s) => s.activeProject);
@@ -220,8 +230,33 @@ export function StudioTopToolbar({
         )}
       </div>
 
-      {/* Right: BOQ Export, Revisions, Save */}
+      {/* Right: RENDER, Gallery, BOQ Export, Revisions, Save */}
       <div className="flex items-center gap-2 shrink-0">
+        <button
+          onClick={onOpenRenderModal}
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 text-xs font-extrabold shadow-xs transition-colors"
+          title="Open Blender Cycles Photorealistic Render Studio"
+        >
+          <Sparkles className="w-3.5 h-3.5" />
+          <span>RENDER</span>
+        </button>
+
+        <button
+          onClick={onOpenGalleryModal}
+          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200"
+          title="View Cycles Render Jobs & High-Res PNG Gallery"
+        >
+          <ImageIcon className="w-3.5 h-3.5 text-sky-400" />
+          <span className="hidden xl:inline">Gallery</span>
+          <span
+            className={`px-1.5 py-0.2 rounded text-[10px] font-mono ${
+              activeRenderCount > 0 ? 'bg-amber-500 text-slate-950 font-bold' : 'bg-slate-700 text-slate-200'
+            }`}
+          >
+            {renderJobCount}
+          </span>
+        </button>
+
         <button
           onClick={onOpenBoqModal}
           className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200"
