@@ -189,5 +189,30 @@ service cloud.firestore {
       allow read: if isSignedIn();
       allow write: if isManagement();
     }
+
+    // 21. 3D Design Studio Projects & Immutable Revisions
+    match /designStudioProjects/{projectId} {
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn()
+        && isValidId(projectId)
+        && incoming().name is string && incoming().name.size() > 0 && incoming().name.size() <= 160
+        && incoming().storeId is string && incoming().storeId.size() <= 64
+        && incoming().scene is map
+        && incoming().scene.schemaVersion is string
+        && incoming().scene.unit == 'mm';
+      allow delete: if isManagement();
+
+      match /revisions/{revisionId} {
+        allow read: if isSignedIn();
+        allow create: if isSignedIn()
+          && isValidId(projectId)
+          && isValidId(revisionId)
+          && exists(/databases/$(database)/documents/designStudioProjects/$(projectId))
+          && incoming().projectId == projectId
+          && incoming().revisionNumber is int
+          && incoming().scene is map;
+        allow update, delete: if false; // Revisions are immutable design snapshots
+      }
+    }
   }
 }

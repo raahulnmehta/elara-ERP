@@ -9,6 +9,7 @@ export type NavigationTab =
   | 'customers'
   | 'site_visits'
   | 'design'
+  | 'design_studio'
   | 'quotations'
   | 'bookings'
   | 'payments'

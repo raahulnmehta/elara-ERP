@@ -51,12 +51,30 @@ import { IntegrationsView } from './components/integrations/IntegrationsView';
 import { AIAssistantView } from './components/ai/AIAssistantView';
 import { SettingsView } from './components/settings/SettingsView';
 import { UserManagementView } from './components/admin/UserManagementView';
+import { DesignStudioWorkspace } from './modules/design-studio';
+
+const ACTIVE_TAB_SESSION_KEY = 'elara_erp_active_tab';
 
 export default function App() {
   const [currentUser, setCurrentUser] = useState<AppUser | null>(null);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
-  const [currentTab, setCurrentTab] = useState<NavigationTab>('dashboard');
+  const [currentTab, setCurrentTabState] = useState<NavigationTab>(() => {
+    try {
+      const saved = typeof window !== 'undefined' ? window.sessionStorage.getItem(ACTIVE_TAB_SESSION_KEY) : null;
+      return (saved as NavigationTab) || 'dashboard';
+    } catch {
+      return 'dashboard';
+    }
+  });
+  const setCurrentTab = (tab: NavigationTab) => {
+    setCurrentTabState(tab);
+    try {
+      if (typeof window !== 'undefined') window.sessionStorage.setItem(ACTIVE_TAB_SESSION_KEY, tab);
+    } catch {
+      // Ignore storage error
+    }
+  };
   const [selectedStoreId, setSelectedStoreId] = useState<string>('all');
 
   // Real-time Firestore State Collections
@@ -260,6 +278,18 @@ export default function App() {
         />
 
         {/* Content View Area */}
+        {currentTab === 'design_studio' ? (
+          <main className="flex-1 min-h-0 overflow-hidden">
+            <DesignStudioWorkspace
+              stores={stores}
+              customers={customers}
+              leads={leads}
+              projects={projects}
+              currentUser={currentUser}
+              selectedStoreId={selectedStoreId}
+            />
+          </main>
+        ) : (
         <main className="flex-1 overflow-y-auto p-6 scrollbar-thin scrollbar-thumb-slate-300">
           <div className="max-w-7xl mx-auto space-y-6">
             {currentTab === 'dashboard' && (
@@ -331,6 +361,7 @@ export default function App() {
                 employees={employees}
                 currentUser={currentUser}
                 selectedStoreId={selectedStoreId}
+                onOpen3DStudio={() => setCurrentTab('design_studio')}
               />
             )}
 
@@ -494,6 +525,7 @@ export default function App() {
             )}
           </div>
         </main>
+        )}
       </div>
     </div>
   );

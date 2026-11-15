@@ -34,6 +34,7 @@ export type ERPModule =
   | 'customers'
   | 'site_visits'
   | 'design'
+  | 'design_studio'
   | 'quotations'
   | 'bookings'
   | 'payments'
@@ -60,6 +61,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<UserRole, RolePermissions> = {
     customers: { view: true, create: true, edit: true, delete: true, export: true, approve: true },
     site_visits: { view: true, create: true, edit: true, delete: true, export: true, approve: true },
     design: { view: true, create: true, edit: true, delete: true, export: true, approve: true },
+    design_studio: { view: true, create: true, edit: true, delete: true, export: true, approve: true },
     quotations: { view: true, create: true, edit: true, delete: true, export: true, approve: true },
     bookings: { view: true, create: true, edit: true, delete: true, export: true, approve: true },
     payments: { view: true, create: true, edit: true, delete: false, export: true, approve: true }, // payments immutable
@@ -81,6 +83,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<UserRole, RolePermissions> = {
     customers: { view: true, create: true, edit: true, delete: false, export: true, approve: true },
     site_visits: { view: true, create: true, edit: true, delete: false, export: true, approve: true },
     design: { view: true, create: true, edit: true, delete: false, export: true, approve: true },
+    design_studio: { view: true, create: true, edit: true, delete: false, export: true, approve: true },
     quotations: { view: true, create: true, edit: true, delete: false, export: true, approve: true },
     bookings: { view: true, create: true, edit: true, delete: false, export: true, approve: true },
     payments: { view: true, create: true, edit: true, delete: false, export: true, approve: true },
@@ -102,6 +105,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<UserRole, RolePermissions> = {
     customers: { view: true, create: true, edit: true, delete: false, export: true, approve: false },
     site_visits: { view: true, create: true, edit: true, delete: false, export: true, approve: true },
     design: { view: true, create: true, edit: true, delete: false, export: false, approve: true },
+    design_studio: { view: true, create: true, edit: true, delete: false, export: true, approve: true },
     quotations: { view: true, create: true, edit: true, delete: false, export: true, approve: true },
     bookings: { view: true, create: true, edit: true, delete: false, export: true, approve: false },
     payments: { view: true, create: true, edit: false, delete: false, export: true, approve: false },
@@ -123,6 +127,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<UserRole, RolePermissions> = {
     customers: { view: true, create: true, edit: true, delete: false, export: true, approve: false },
     site_visits: { view: true, create: true, edit: false, delete: false, export: false, approve: false },
     design: { view: true, create: false, edit: false, delete: false, export: false, approve: false },
+    design_studio: { view: true, create: false, edit: false, delete: false, export: false, approve: false },
     quotations: { view: true, create: true, edit: true, delete: false, export: true, approve: true },
     bookings: { view: true, create: true, edit: true, delete: false, export: true, approve: false },
     payments: { view: true, create: false, edit: false, delete: false, export: true, approve: false },
@@ -144,6 +149,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<UserRole, RolePermissions> = {
     customers: { view: true, create: true, edit: false, delete: false, export: false, approve: false },
     site_visits: { view: true, create: true, edit: true, delete: false, export: false, approve: false },
     design: { view: true, create: false, edit: false, delete: false, export: false, approve: false },
+    design_studio: { view: true, create: true, edit: true, delete: false, export: false, approve: false },
     quotations: { view: true, create: true, edit: true, delete: false, export: true, approve: false },
     bookings: { view: true, create: false, edit: false, delete: false, export: false, approve: false },
     payments: { view: true, create: true, edit: false, delete: false, export: false, approve: false },
@@ -165,6 +171,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<UserRole, RolePermissions> = {
     customers: { view: true, create: false, edit: false, delete: false, export: false, approve: false },
     site_visits: { view: true, create: true, edit: true, delete: false, export: false, approve: false },
     design: { view: true, create: true, edit: true, delete: false, export: true, approve: false },
+    design_studio: { view: true, create: true, edit: true, delete: false, export: true, approve: false },
     quotations: { view: true, create: true, edit: true, delete: false, export: true, approve: false },
     bookings: { view: true, create: false, edit: false, delete: false, export: false, approve: false },
     payments: { view: false, create: false, edit: false, delete: false, export: false, approve: false },
@@ -186,6 +193,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<UserRole, RolePermissions> = {
     customers: { view: true, create: false, edit: false, delete: false, export: false, approve: false },
     site_visits: { view: true, create: true, edit: true, delete: false, export: false, approve: false },
     design: { view: true, create: false, edit: false, delete: false, export: false, approve: false },
+    design_studio: { view: true, create: false, edit: false, delete: false, export: false, approve: false },
     quotations: { view: false, create: false, edit: false, delete: false, export: false, approve: false },
     bookings: { view: true, create: false, edit: false, delete: false, export: false, approve: false },
     payments: { view: false, create: false, edit: false, delete: false, export: false, approve: false },
@@ -207,6 +215,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<UserRole, RolePermissions> = {
     customers: { view: true, create: false, edit: false, delete: false, export: true, approve: false },
     site_visits: { view: false, create: false, edit: false, delete: false, export: false, approve: false },
     design: { view: false, create: false, edit: false, delete: false, export: false, approve: false },
+    design_studio: { view: false, create: false, edit: false, delete: false, export: false, approve: false },
     quotations: { view: true, create: false, edit: false, delete: false, export: true, approve: true },
     bookings: { view: true, create: false, edit: false, delete: false, export: true, approve: true },
     payments: { view: true, create: true, edit: true, delete: false, export: true, approve: true },

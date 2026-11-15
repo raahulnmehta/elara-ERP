@@ -467,6 +467,52 @@
         "updatedBy": { "type": "string" }
       },
       "required": ["key", "value", "updatedAt"]
+    },
+    "DesignStudioProject": {
+      "title": "DesignStudioProject",
+      "description": "3D parametric modular kitchen design project with canonical DesignSceneV1 JSON model",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "projectCode": { "type": "string", "maxLength": 60 },
+        "name": { "type": "string", "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "storeId": { "type": "string", "maxLength": 64 },
+        "customerId": { "type": "string", "maxLength": 64 },
+        "customerName": { "type": "string", "maxLength": 120 },
+        "leadId": { "type": "string", "maxLength": 64 },
+        "leadName": { "type": "string", "maxLength": 120 },
+        "erpProjectId": { "type": "string", "maxLength": 64 },
+        "erpDesignProjectId": { "type": "string", "maxLength": 64 },
+        "designerId": { "type": "string", "maxLength": 128 },
+        "designerName": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["draft", "in_review", "client_approved", "production_ready"] },
+        "currentRevisionNumber": { "type": "integer" },
+        "scene": { "type": "object" },
+        "storageScenePath": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" },
+        "createdBy": { "type": "string", "maxLength": 120 },
+        "updatedBy": { "type": "string", "maxLength": 120 }
+      },
+      "required": ["id", "projectCode", "name", "storeId", "status", "currentRevisionNumber", "scene", "createdAt", "updatedAt", "createdBy"]
+    },
+    "DesignStudioRevision": {
+      "title": "DesignStudioRevision",
+      "description": "Immutable versioned snapshot of a 3D kitchen design scene",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "revisionNumber": { "type": "integer" },
+        "label": { "type": "string", "maxLength": 60 },
+        "note": { "type": "string", "maxLength": 1000 },
+        "scene": { "type": "object" },
+        "storagePath": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string" },
+        "createdBy": { "type": "string", "maxLength": 120 }
+      },
+      "required": ["id", "projectId", "revisionNumber", "label", "scene", "createdAt", "createdBy"]
     }
   },
   "firestore": {
@@ -501,6 +547,14 @@
     "/designProjects/{designId}": {
       "schema": "DesignProject",
       "description": "3D renders, CAD drawings and client sign-offs"
+    },
+    "/designStudioProjects/{projectId}": {
+      "schema": "DesignStudioProject",
+      "description": "3D parametric modular kitchen design scenes and ERP linkage"
+    },
+    "/designStudioProjects/{projectId}/revisions/{revisionId}": {
+      "schema": "DesignStudioRevision",
+      "description": "Immutable design studio scene revisions"
     },
     "/quotations/{quoteId}": {
       "schema": "Quotation",

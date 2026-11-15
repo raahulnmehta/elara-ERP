@@ -37,6 +37,7 @@ interface DesignViewProps {
   employees?: Employee[];
   currentUser?: AppUser | null;
   selectedStoreId: string;
+  onOpen3DStudio?: () => void;
 }
 
 export function DesignView({
@@ -47,6 +48,7 @@ export function DesignView({
   employees = [],
   currentUser,
   selectedStoreId,
+  onOpen3DStudio,
 }: DesignViewProps) {
   const [searchTerm, setSearchTerm] = useState('');
   const [phaseFilter, setPhaseFilter] = useState('all');
@@ -309,13 +311,24 @@ export function DesignView({
           </select>
         </div>
 
-        <button
-          onClick={openCreateModal}
-          className="w-full sm:w-auto flex items-center justify-center gap-1.5 px-4 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs rounded-lg transition-colors shadow-xs cursor-pointer"
-        >
-          <Plus className="w-4 h-4" />
-          <span>New Design Project</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+          {onOpen3DStudio && (
+            <button
+              onClick={onOpen3DStudio}
+              className="flex items-center justify-center gap-1.5 px-4 py-2 bg-slate-900 hover:bg-slate-800 text-amber-400 font-bold text-xs rounded-lg transition-colors shadow-xs cursor-pointer"
+            >
+              <Sparkles className="w-4 h-4" />
+              <span>Open 3D Design Studio</span>
+            </button>
+          )}
+          <button
+            onClick={openCreateModal}
+            className="flex items-center justify-center gap-1.5 px-4 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs rounded-lg transition-colors shadow-xs cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            <span>New Design Project</span>
+          </button>
+        </div>
       </div>
 
       {/* Grid of Design Projects */}

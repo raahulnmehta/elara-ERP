@@ -46,6 +46,7 @@ export function Header({
     customers: { title: 'Client Directory', subtitle: 'Master client accounts, property specifications & history' },
     site_visits: { title: 'Site Visits & Surveys', subtitle: 'Architectural surveys, measurement verification & site logs' },
     design: { title: 'Design Management', subtitle: 'Concept moodboards, 2D layouts, 3D renders & technical drawings' },
+    design_studio: { title: 'Hybrid 3D Kitchen Design Studio', subtitle: 'Parametric cabinet modeling, interactive 3D workspace & canonical mm scene persistence' },
     quotations: { title: 'Quotations & BOQ Builder', subtitle: 'Modular pricing, discount controls, GST slabs & client proposals' },
     bookings: { title: 'Bookings & Confirmed Orders', subtitle: 'Executed contracts, milestone commitments & target handovers' },
     payments: { title: 'Payments & Collections Ledger', subtitle: 'Immutable receipts, milestone tracking & audit adjustments' },

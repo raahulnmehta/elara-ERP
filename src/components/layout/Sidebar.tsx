@@ -23,6 +23,7 @@ import {
   ChevronRight,
   ShieldCheck,
   UserCog,
+  Box,
 } from 'lucide-react';
 import { NavigationTab, Store } from '../../types/erp';
 import { AppUser, ROLE_DISPLAY_NAMES, ERPModule } from '../../types/auth';
@@ -72,6 +73,7 @@ export function Sidebar({
         { id: 'customers', label: 'Customers', icon: UserCheck },
         { id: 'site_visits', label: 'Site Visits', icon: CalendarDays },
         { id: 'design', label: 'Design Management', icon: Palette },
+        { id: 'design_studio', label: '3D Design Studio', icon: Box, highlight: true },
         { id: 'quotations', label: 'Quotations & BOQ', icon: FileSpreadsheet },
       ],
     },
