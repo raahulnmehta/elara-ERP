@@ -122,6 +122,38 @@ export function buildThreeSceneFromCanonical(designScene: DesignSceneV1): THREE.
   leftWall.position.set(-L / 2 - wallT / 2, H / 2, 0);
   roomGroup.add(leftWall);
 
+  const rightCurb = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.12, W), wallMat);
+  rightCurb.name = 'room_wall_curb_right';
+  rightCurb.position.set(L / 2 + 0.02, 0.06, 0);
+  roomGroup.add(rightCurb);
+
+  const skirtH = mmToMeters(designScene.room.skirtingHeightMm || 90);
+  if (skirtH > 0) {
+    const skirtMat = getMaterialFromSpec(findMaterialSpec('carcase_linen_grey', 'carcase_linen_grey'));
+    const skirtBack = new THREE.Mesh(new THREE.BoxGeometry(L, skirtH, 0.016), skirtMat);
+    skirtBack.name = 'room_skirting_back';
+    skirtBack.position.set(0, skirtH / 2, -W / 2 + 0.008);
+    roomGroup.add(skirtBack);
+
+    const skirtLeft = new THREE.Mesh(new THREE.BoxGeometry(0.016, skirtH, W), skirtMat);
+    skirtLeft.name = 'room_skirting_left';
+    skirtLeft.position.set(-L / 2 + 0.008, skirtH / 2, 0);
+    roomGroup.add(skirtLeft);
+  }
+
+  if (designScene.room.ceilingCornice) {
+    const corniceMat = getMaterialFromSpec(findMaterialSpec('shutter_ivory_acrylic', 'shutter_ivory_acrylic'));
+    const corniceBack = new THREE.Mesh(new THREE.BoxGeometry(L, 0.06, 0.04), corniceMat);
+    corniceBack.name = 'room_cornice_back';
+    corniceBack.position.set(0, H - 0.03, -W / 2 + 0.02);
+    roomGroup.add(corniceBack);
+
+    const corniceLeft = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.06, W), corniceMat);
+    corniceLeft.name = 'room_cornice_left';
+    corniceLeft.position.set(-L / 2 + 0.02, H - 0.03, 0);
+    roomGroup.add(corniceLeft);
+  }
+
   root.add(roomGroup);
 
   for (const obj of designScene.objects) {

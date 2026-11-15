@@ -1,28 +1,33 @@
-"""Main headless Blender Cycles entrypoint invoked inside Cloud Run Jobs.
+"""Main headless Blender Cycles entrypoint invoked by Cloud Run Jobs or local ERP worker.
 
-Usage:
+Usage (Cloud Run):
   blender --background --python-exit-code 1 --python /app/render.py -- --job-id=<RENDER_JOB_ID>
+
+Usage (Local CPU ERP Worker):
+  blender --background --python-exit-code 1 --python render-engine/render.py -- \
+    --job-id=<RENDER_JOB_ID> --glb-file=<PATH> --manifest-file=<PATH> --output-png=<PATH>
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 import tempfile
 import time
 import traceback
+from typing import Any, Dict, Optional
 
 import bpy
 
-# Ensure /app is on sys.path inside Blender's isolated Python runtime
+# Ensure render-engine directory is on sys.path inside Blender's isolated Python runtime
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from camera_setup import setup_cycles_camera
 from lighting_setup import setup_cycles_lighting
 from material_mapper import apply_pbr_materials
 from scene_builder import import_kitchen_glb, reset_empty_cycles_scene
-from storage_service import RenderStorageService
 
 
 def parse_cli_args() -> argparse.Namespace:
@@ -33,8 +38,23 @@ def parse_cli_args() -> argparse.Namespace:
         argv = []
 
     parser = argparse.ArgumentParser(description="Elara Living Blender Cycles Worker")
-    parser.add_argument("--job-id", required=True, help="Firestore renderJobs document ID")
+    parser.add_argument("--job-id", required=False, default="local_render", help="Firestore renderJobs document ID")
+    parser.add_argument("--glb-file", required=False, default="", help="Local GLB binary path")
+    parser.add_argument("--manifest-file", required=False, default="", help="Local scene-manifest.json path")
+    parser.add_argument("--output-png", required=False, default="", help="Local PNG output path")
+    parser.add_argument("--status-file", required=False, default="", help="Optional JSON telemetry output file")
     return parser.parse_args(argv)
+
+
+def _write_local_status(status_file: str, payload: Dict[str, Any]) -> None:
+    if not status_file:
+        return
+    try:
+        os.makedirs(os.path.dirname(os.path.abspath(status_file)), exist_ok=True)
+        with open(status_file, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh, indent=2)
+    except Exception:
+        pass
 
 
 def configure_cycles_quality(scene: bpy.types.Scene, manifest: dict, job: dict) -> tuple[int, int, int]:
@@ -71,16 +91,100 @@ def configure_cycles_quality(scene: bpy.types.Scene, manifest: dict, job: dict) 
 
 def main() -> int:
     args = parse_cli_args()
-    job_id = args.job_id.strip()
-    storage_svc = RenderStorageService()
-
+    job_id = args.job_id.strip() or "local_render"
+    local_mode = bool(args.glb_file and args.manifest_file and args.output_png)
     requested_device = os.environ.get("RENDER_DEVICE", "CPU")
     start_ts = time.time()
 
+    storage_svc: Optional[Any] = None
+
     try:
+        if local_mode:
+            local_glb = os.path.abspath(args.glb_file)
+            local_manifest = os.path.abspath(args.manifest_file)
+            output_png = os.path.abspath(args.output_png)
+            if not os.path.exists(local_glb):
+                raise FileNotFoundError(f"Local GLB input missing: {local_glb}")
+            if not os.path.exists(local_manifest):
+                raise FileNotFoundError(f"Local manifest missing: {local_manifest}")
+
+            with open(local_manifest, "r", encoding="utf-8") as fh:
+                manifest = json.load(fh)
+            job = {
+                "renderJobId": job_id,
+                "resolution": manifest.get("renderSettings", {}),
+                "samples": manifest.get("renderSettings", {}).get("samples", 32),
+            }
+
+            _write_local_status(args.status_file, {
+                "jobId": job_id,
+                "status": "preparing_scene",
+                "progressPct": 20,
+                "blenderVersion": bpy.app.version_string,
+                "message": "Importing binary GLB into Blender Cycles scene...",
+            })
+
+            scene = reset_empty_cycles_scene(render_device=requested_device)
+            active_device = "OPTIX" if scene.cycles.device == "GPU" and requested_device.upper() == "OPTIX" else (
+                "CUDA" if scene.cycles.device == "GPU" else "CPU"
+            )
+
+            imported_meshes = import_kitchen_glb(local_glb, manifest)
+            converted_mats = apply_pbr_materials(manifest)
+            cam_obj = setup_cycles_camera(scene, manifest)
+            lighting_preset = setup_cycles_lighting(scene, manifest)
+            width, height, samples = configure_cycles_quality(scene, manifest, job)
+
+            os.makedirs(os.path.dirname(output_png), exist_ok=True)
+            scene.render.filepath = output_png
+
+            _write_local_status(args.status_file, {
+                "jobId": job_id,
+                "status": "rendering",
+                "progressPct": 50,
+                "blenderVersion": bpy.app.version_string,
+                "workerDevice": active_device,
+                "importedMeshes": len(imported_meshes),
+                "convertedMaterials": converted_mats,
+                "camera": cam_obj.name,
+                "lightingPreset": lighting_preset,
+                "resolution": {"width": width, "height": height},
+                "samples": samples,
+                "message": f"Rendering {width}x{height} ({samples} Cycles samples, {active_device}, {converted_mats} PBR shaders, {len(imported_meshes)} meshes)...",
+            })
+
+            bpy.ops.render.render(write_still=True)
+
+            if not os.path.exists(output_png) or os.path.getsize(output_png) < 1024:
+                raise RuntimeError(f"Blender finished without producing a valid PNG at {output_png}")
+
+            duration_sec = round(time.time() - start_ts, 2)
+            png_bytes = os.path.getsize(output_png)
+            _write_local_status(args.status_file, {
+                "jobId": job_id,
+                "status": "completed",
+                "progressPct": 100,
+                "blenderVersion": bpy.app.version_string,
+                "workerDevice": active_device,
+                "importedMeshes": len(imported_meshes),
+                "convertedMaterials": converted_mats,
+                "resolution": {"width": width, "height": height},
+                "samples": samples,
+                "outputPng": output_png,
+                "pngBytes": png_bytes,
+                "renderDurationSec": duration_sec,
+                "message": f"Cycles {active_device} render completed in {duration_sec}s ({width}x{height}, {png_bytes} bytes).",
+            })
+            print(f"[RenderWorker] Local CPU Cycles render completed in {duration_sec}s -> {output_png} ({png_bytes} bytes)")
+            return 0
+
+        # Cloud Run Jobs + GCS + Firestore Mode
+        from storage_service import RenderStorageService
+        from google.cloud import firestore as gc_firestore
+
+        storage_svc = RenderStorageService()
         job = storage_svc.get_render_job(job_id)
 
-        # Idempotency guard: avoid duplicate rendering if already completed
         if job.get("status") == "completed" and job.get("outputStoragePath"):
             print(f"[RenderWorker] Job {job_id} already completed; skipping duplicate run.")
             return 0
@@ -139,7 +243,6 @@ def main() -> int:
             )
 
             duration_sec = round(time.time() - start_ts, 2)
-            from google.cloud import firestore as gc_firestore
 
             storage_svc.update_job_status(
                 job_id=job_id,
@@ -154,18 +257,24 @@ def main() -> int:
                 },
             )
 
-            print(
-                f"[RenderWorker] Job {job_id} succeeded in {duration_sec}s -> {out_storage_path}"
-            )
+            print(f"[RenderWorker] Job {job_id} succeeded in {duration_sec}s -> {out_storage_path}")
             return 0
 
     except Exception as exc:
         err_trace = traceback.format_exc()
         print(f"[RenderWorker] Job {job_id} failed:\n{err_trace}", file=sys.stderr)
-        try:
-            storage_svc.mark_failed(job_id, f"{exc}")
-        except Exception:
-            pass
+        if local_mode and args.status_file:
+            _write_local_status(args.status_file, {
+                "jobId": job_id,
+                "status": "failed",
+                "errorDetails": f"{exc}",
+                "traceback": err_trace[-1500:],
+            })
+        elif storage_svc is not None:
+            try:
+                storage_svc.mark_failed(job_id, f"{exc}")
+            except Exception:
+                pass
         return 1
 
 

@@ -52,6 +52,15 @@ async function tryUploadSceneSnapshotToStorage(
   scene: DesignSceneV1
 ): Promise<string | undefined> {
   try {
+    const bucketName = storage.app.options.storageBucket;
+    if (bucketName) {
+      const preflight = await fetch(
+        `https://firebasestorage.googleapis.com/v0/b/${encodeURIComponent(bucketName)}/o?maxResults=1`
+      );
+      if (preflight.status === 404) {
+        return undefined;
+      }
+    }
     const jsonString = JSON.stringify(scene, null, 2);
     const storageRef = ref(storage, `design-studio/${projectId}/${fileName}`);
     await uploadString(storageRef, jsonString, 'raw', {

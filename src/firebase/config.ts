@@ -21,6 +21,8 @@ const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApps()[0
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const storage = getStorage(app);
+storage.maxUploadRetryTime = 5000;
+storage.maxOperationRetryTime = 5000;
 
 // Configure session persistence to local storage across tabs and browser restarts
 setPersistence(auth, browserLocalPersistence).catch((err) => {
@@ -56,11 +58,17 @@ export function removeUndefinedFields<T extends Record<string, any>>(obj: T): T 
       item && typeof item === 'object' ? removeUndefinedFields(item) : item
     ) as unknown as T;
   }
+  // Preserve Firestore FieldValue sentinels (serverTimestamp, increment, deleteField),
+  // Timestamp, Date, GeoPoint, TypedArray, etc. Stripping their prototype breaks `is timestamp` rules.
+  const proto = Object.getPrototypeOf(obj);
+  if (proto !== Object.prototype && proto !== null) {
+    return obj;
+  }
   const result: any = {};
   for (const key of Object.keys(obj)) {
     const val = obj[key];
     if (val !== undefined) {
-      if (val !== null && typeof val === 'object' && !(val instanceof Date)) {
+      if (val !== null && typeof val === 'object') {
         result[key] = removeUndefinedFields(val);
       } else {
         result[key] = val;

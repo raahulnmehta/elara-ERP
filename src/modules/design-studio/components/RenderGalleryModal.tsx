@@ -33,6 +33,8 @@ export function RenderGalleryModal({
 }: RenderGalleryModalProps) {
   const [scope, setScope] = useState<'project' | 'all'>('project');
   const [resolvedUrls, setResolvedUrls] = useState<Record<string, string>>({});
+  const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
+  const [expandedDiagId, setExpandedDiagId] = useState<string | null>(null);
   const [previewJob, setPreviewJob] = useState<RenderJobRecord | null>(null);
   const [compareIds, setCompareIds] = useState<string[]>([]);
   const [showCompareView, setShowCompareView] = useState(false);
@@ -197,6 +199,7 @@ export function RenderGalleryModal({
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {visibleJobs.map((job) => {
                 const imgUrl = resolvedUrls[job.id] || job.outputDownloadUrl;
+                const imgBroken = failedImages[job.id];
                 const isSelectedForCompare = compareIds.includes(job.id);
                 const statusColor =
                   job.status === 'completed'
@@ -214,9 +217,14 @@ export function RenderGalleryModal({
                   >
                     {/* Preview Surface */}
                     <div className="aspect-video bg-slate-900 relative flex items-center justify-center overflow-hidden">
-                      {job.status === 'completed' && imgUrl ? (
+                      {job.status === 'completed' && imgUrl && !imgBroken ? (
                         <>
-                          <img src={imgUrl} alt={job.projectName} className="w-full h-full object-cover" />
+                          <img
+                            src={imgUrl}
+                            alt={job.projectName}
+                            className="w-full h-full object-cover"
+                            onError={() => setFailedImages((prev) => ({ ...prev, [job.id]: true }))}
+                          />
                           <button
                             onClick={() => setPreviewJob(job)}
                             title="Open Full-Resolution Preview"
@@ -225,6 +233,12 @@ export function RenderGalleryModal({
                             <Maximize2 className="w-3.5 h-3.5" />
                           </button>
                         </>
+                      ) : job.status === 'completed' && imgBroken ? (
+                        <div className="p-4 text-center text-rose-300 text-xs space-y-1">
+                          <AlertCircle className="w-6 h-6 mx-auto text-rose-400" />
+                          <div className="font-bold">Output Image Unreachable</div>
+                          <div className="text-[10px] font-mono text-rose-200/80 break-all">{imgUrl}</div>
+                        </div>
                       ) : job.status === 'failed' ? (
                         <div className="p-4 text-center text-rose-300 text-xs space-y-1">
                           <AlertCircle className="w-6 h-6 mx-auto text-rose-400" />
@@ -259,8 +273,31 @@ export function RenderGalleryModal({
                         </div>
                       </div>
 
+                      {expandedDiagId === job.id && job.diagnostics && (
+                        <div className="p-2 rounded bg-slate-950 text-slate-200 text-[10px] font-mono space-y-1 max-h-40 overflow-y-auto">
+                          {job.diagnostics.map((d) => (
+                            <div key={d.id} className="flex items-start justify-between gap-2">
+                              <span className="truncate">{d.label}</span>
+                              <span
+                                className={
+                                  d.status === 'success'
+                                    ? 'text-emerald-400'
+                                    : d.status === 'warning'
+                                      ? 'text-amber-300'
+                                      : d.status === 'failed'
+                                        ? 'text-rose-400'
+                                        : 'text-slate-400'
+                                }
+                              >
+                                {d.status.toUpperCase()}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
                       <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
-                        {job.status === 'completed' && imgUrl ? (
+                        {job.status === 'completed' && imgUrl && !imgBroken ? (
                           <div className="flex items-center gap-1.5">
                             <button
                               onClick={() => downloadRenderedPng(job, imgUrl)}
@@ -286,11 +323,21 @@ export function RenderGalleryModal({
                           </span>
                         )}
 
-                        {job.renderDurationSec ? (
-                          <span className="text-[11px] font-mono text-emerald-700 font-semibold">
-                            {job.renderDurationSec}s ({job.workerDevice || 'CPU'})
-                          </span>
-                        ) : null}
+                        <div className="flex items-center gap-2">
+                          {job.diagnostics && job.diagnostics.length > 0 && (
+                            <button
+                              onClick={() => setExpandedDiagId((cur) => (cur === job.id ? null : job.id))}
+                              className="text-[10px] font-semibold text-slate-500 hover:text-slate-900 underline"
+                            >
+                              {expandedDiagId === job.id ? 'Hide Stages' : 'Stages'}
+                            </button>
+                          )}
+                          {job.renderDurationSec ? (
+                            <span className="text-[11px] font-mono text-emerald-700 font-semibold">
+                              {job.renderDurationSec}s ({job.workerDevice || 'CPU'})
+                            </span>
+                          ) : null}
+                        </div>
                       </div>
                     </div>
                   </div>

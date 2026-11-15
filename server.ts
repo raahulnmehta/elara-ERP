@@ -1,5 +1,7 @@
 import express, { Request, Response } from 'express';
 import http from 'http';
+import fs from 'fs';
+import { spawn, execFileSync } from 'child_process';
 import { createServer as createViteServer } from 'vite';
 import path from 'path';
 import dotenv from 'dotenv';
@@ -10,7 +12,7 @@ dotenv.config();
 const app = express();
 const port = process.env.PORT || 3000;
 
-app.use(express.json());
+app.use(express.json({ limit: '64mb' }));
 
 // Initialize Gemini API client securely on the server
 let aiClient: GoogleGenAI | null = null;
@@ -1079,20 +1081,241 @@ async function verifyFirebaseIdToken(authHeader?: string): Promise<{ uid: string
   return { uid: user.localId, email: user.email };
 }
 
-// Blender Cycles Cloud Render Dispatcher Proxy
+// ---------------------------------------------------------------------------
+// Blender Cycles Local CPU Worker + Artifact Store + Honest Diagnostics
+// ---------------------------------------------------------------------------
+const RENDER_STORAGE_ROOT = path.resolve(process.cwd(), '.render-storage');
+
+function sanitizePathSegment(seg: string, fallback = 'default'): string {
+  const cleaned = String(seg || fallback).replace(/[^a-zA-Z0-9._-]/g, '_');
+  return cleaned.replace(/^\.+/, '') || fallback;
+}
+
+function getFirebaseAppletConfig(): { projectId: string; firestoreDatabaseId: string; storageBucket: string; apiKey: string } {
+  try {
+    const cfgPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
+    const raw = JSON.parse(fs.readFileSync(cfgPath, 'utf-8'));
+    return {
+      projectId: raw.projectId || 'civic-period-58kj5',
+      firestoreDatabaseId: raw.firestoreDatabaseId || '(default)',
+      storageBucket: raw.storageBucket || 'civic-period-58kj5.firebasestorage.app',
+      apiKey: raw.apiKey || '',
+    };
+  } catch {
+    return {
+      projectId: 'civic-period-58kj5',
+      firestoreDatabaseId: 'ai-studio-elaralivingerp-433b0c09-94ae-46bf-bf85-a3c86ecc69d9',
+      storageBucket: 'civic-period-58kj5.firebasestorage.app',
+      apiKey: '',
+    };
+  }
+}
+
+function resolveBlenderBinary(): { binPath: string | null; version: string | null } {
+  const candidates = [
+    process.env.BLENDER_BIN,
+    '/opt/blender/blender',
+    '/usr/local/bin/blender',
+    '/usr/bin/blender',
+  ].filter(Boolean) as string[];
+
+  for (const cand of candidates) {
+    try {
+      if (fs.existsSync(cand)) {
+        const out = execFileSync(cand, ['--version'], { timeout: 5000 }).toString('utf-8').trim();
+        return { binPath: cand, version: out.split('\n')[0] || 'Blender' };
+      }
+    } catch {
+      // Try next candidate
+    }
+  }
+  return { binPath: null, version: null };
+}
+
+type StageStatus = 'pending' | 'running' | 'success' | 'warning' | 'failed';
+interface ServerRenderStage {
+  id: string;
+  label: string;
+  status: StageStatus;
+  detail: string;
+  error?: string;
+  timestamp?: string;
+}
+
+interface LocalRenderTelemetry {
+  renderJobId: string;
+  projectId: string;
+  designVersion: number;
+  status: 'queued' | 'preparing_scene' | 'rendering' | 'uploading' | 'completed' | 'failed';
+  progressPct: number;
+  statusMessage: string;
+  workerMode: 'cloud_run' | 'local_blender_cpu';
+  workerDevice: 'CPU';
+  blenderVersion?: string;
+  outputStoragePath?: string;
+  outputDownloadUrl?: string;
+  pngBytes?: number;
+  renderDurationSec?: number;
+  errorDetails?: string;
+  logs: string[];
+  stages: ServerRenderStage[];
+  updatedAt: string;
+}
+
+const renderTelemetryStore = new Map<string, LocalRenderTelemetry>();
+
+function toFirestoreValue(val: any): any {
+  if (val === null || val === undefined) return { nullValue: null };
+  if (typeof val === 'string') return { stringValue: val };
+  if (typeof val === 'boolean') return { booleanValue: val };
+  if (typeof val === 'number') {
+    return Number.isInteger(val) ? { integerValue: String(val) } : { doubleValue: val };
+  }
+  if (Array.isArray(val)) {
+    return { arrayValue: { values: val.map((v) => toFirestoreValue(v)) } };
+  }
+  if (typeof val === 'object') {
+    const fields: Record<string, any> = {};
+    for (const [k, v] of Object.entries(val)) {
+      if (v !== undefined) fields[k] = toFirestoreValue(v);
+    }
+    return { mapValue: { fields } };
+  }
+  return { stringValue: String(val) };
+}
+
+async function patchFirestoreRenderJob(
+  idToken: string,
+  renderJobId: string,
+  updates: Record<string, any>,
+  timestampFields: string[] = ['updatedAt']
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const cfg = getFirebaseAppletConfig();
+    const fieldKeys = Array.from(new Set([...Object.keys(updates), ...timestampFields]));
+    const maskParams = fieldKeys.map((k) => `updateMask.fieldPaths=${encodeURIComponent(k)}`).join('&');
+    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(cfg.projectId)}/databases/${encodeURIComponent(cfg.firestoreDatabaseId)}/documents/renderJobs/${encodeURIComponent(renderJobId)}?${maskParams}`;
+
+    const fields: Record<string, any> = {};
+    for (const [k, v] of Object.entries(updates)) {
+      fields[k] = toFirestoreValue(v);
+    }
+    const nowIso = new Date().toISOString();
+    for (const tsKey of timestampFields) {
+      fields[tsKey] = { timestampValue: nowIso };
+    }
+
+    const resp = await fetch(url, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({ fields }),
+    });
+    if (!resp.ok) {
+      const txt = await resp.text().catch(() => '');
+      return { ok: false, error: `Firestore REST PATCH ${resp.status}: ${txt.slice(0, 300)}` };
+    }
+    return { ok: true };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || String(err) };
+  }
+}
+
+// Store GLB + manifest inputs on the ERP host so Blender CPU worker can access them
+// even when Firebase Storage bucket creation is pending.
+app.post('/api/render/upload-inputs', async (req: Request, res: Response) => {
+  try {
+    await verifyFirebaseIdToken(req.headers.authorization);
+    const { projectId, designVersion, glbBase64, manifestJson } = req.body || {};
+    if (!projectId || !glbBase64 || !manifestJson) {
+      return res.status(400).json({ ok: false, error: 'projectId, glbBase64, and manifestJson are required' });
+    }
+
+    const safeProject = sanitizePathSegment(projectId);
+    const safeVersion = `v${Math.max(1, Number(designVersion) || 1)}`;
+    const targetDir = path.join(RENDER_STORAGE_ROOT, 'render-inputs', safeProject, safeVersion);
+    fs.mkdirSync(targetDir, { recursive: true });
+
+    const glbBuf = Buffer.from(glbBase64, 'base64');
+    if (glbBuf.byteLength < 20 || glbBuf.subarray(0, 4).toString('ascii') !== 'glTF') {
+      return res.status(400).json({ ok: false, error: 'Uploaded binary failed glTF GLB magic header check' });
+    }
+
+    const glbFile = path.join(targetDir, 'kitchen-scene.glb');
+    const manifestFile = path.join(targetDir, 'scene-manifest.json');
+    fs.writeFileSync(glbFile, glbBuf);
+    fs.writeFileSync(
+      manifestFile,
+      typeof manifestJson === 'string' ? manifestJson : JSON.stringify(manifestJson, null, 2),
+      'utf-8'
+    );
+
+    return res.json({
+      ok: true,
+      glbFile,
+      manifestFile,
+      glbBytes: glbBuf.byteLength,
+      storagePath: `render-inputs/${safeProject}/${safeVersion}/kitchen-scene.glb`,
+    });
+  } catch (err: any) {
+    const status = /token|authorization/i.test(err?.message || '') ? 401 : 500;
+    return res.status(status).json({ ok: false, error: err?.message || 'Input upload failed' });
+  }
+});
+
+// Serve real generated PNG renders stored in .render-storage/render-outputs
+app.get('/api/render/outputs/:projectId/:version/:filename', (req: Request, res: Response) => {
+  const safeProject = sanitizePathSegment(req.params.projectId);
+  const safeVersion = sanitizePathSegment(req.params.version);
+  const safeFilename = path.basename(req.params.filename || '').replace(/[^a-zA-Z0-9._-]/g, '_');
+  if (!safeFilename.endsWith('.png')) {
+    return res.status(400).json({ error: 'Only PNG outputs are served by this endpoint' });
+  }
+  const pngPath = path.join(RENDER_STORAGE_ROOT, 'render-outputs', safeProject, safeVersion, safeFilename);
+  if (!fs.existsSync(pngPath)) {
+    return res.status(404).json({ error: `Rendered PNG not found at ${safeProject}/${safeVersion}/${safeFilename}` });
+  }
+  res.setHeader('Content-Type', 'image/png');
+  res.setHeader('Cache-Control', 'public, max-age=3600');
+  return res.sendFile(pngPath);
+});
+
+// Real-time server diagnostics polling endpoint per renderJobId
+app.get('/api/render/status/:jobId', async (req: Request, res: Response) => {
+  try {
+    await verifyFirebaseIdToken(req.headers.authorization);
+    const jobId = sanitizePathSegment(req.params.jobId);
+    const telemetry = renderTelemetryStore.get(jobId);
+    if (!telemetry) {
+      return res.status(404).json({ ok: false, error: `No active local worker telemetry for ${jobId}` });
+    }
+    return res.json({ ok: true, telemetry });
+  } catch (err: any) {
+    const status = /token|authorization/i.test(err?.message || '') ? 401 : 500;
+    return res.status(status).json({ ok: false, error: err?.message || 'Status lookup failed' });
+  }
+});
+
+// Blender Cycles Cloud / Local CPU Render Dispatcher Proxy
 app.post('/api/render/dispatch', async (req: Request, res: Response) => {
   try {
-    const caller = await verifyFirebaseIdToken(req.headers.authorization);
+    const authHeader = req.headers.authorization as string;
+    const caller = await verifyFirebaseIdToken(authHeader);
+    const idToken = authHeader.slice(7).trim();
     const {
       renderJobId,
       projectId,
-      designVersion,
-      qualityPreset,
-      width,
-      height,
-      samples,
+      designVersion = 1,
+      qualityPreset = 'draft',
+      width = 1280,
+      height = 720,
+      samples = 32,
       glbStoragePath,
       manifestStoragePath,
+      initialStages,
+      firebaseStorageError,
     } = req.body || {};
 
     if (!renderJobId || !projectId || !glbStoragePath || !manifestStoragePath) {
@@ -1108,7 +1331,7 @@ app.post('/api/render/dispatch', async (req: Request, res: Response) => {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: req.headers.authorization as string,
+          Authorization: authHeader,
         },
         body: JSON.stringify({
           renderJobId,
@@ -1131,18 +1354,263 @@ app.post('/api/render/dispatch', async (req: Request, res: Response) => {
       }
       return res.json({
         dispatched: true,
+        workerMode: 'cloud_run',
         renderJobId,
         taskName: upstreamData.taskName,
         message: upstreamData.message || 'Dispatched to Cloud Tasks -> Cloud Run Blender Cycles job.',
       });
     }
 
+    // Check if local headless Blender 4.2 binary is available on this ERP host
+    const blender = resolveBlenderBinary();
+    const safeProject = sanitizePathSegment(projectId);
+    const safeJobId = sanitizePathSegment(renderJobId);
+    const safeVersion = `v${Math.max(1, Number(designVersion) || 1)}`;
+    const localGlb = path.join(RENDER_STORAGE_ROOT, 'render-inputs', safeProject, safeVersion, 'kitchen-scene.glb');
+    const localManifest = path.join(RENDER_STORAGE_ROOT, 'render-inputs', safeProject, safeVersion, 'scene-manifest.json');
+    const outputDir = path.join(RENDER_STORAGE_ROOT, 'render-outputs', safeProject, safeVersion);
+    const localPng = path.join(outputDir, `${safeJobId}.png`);
+    const statusFile = path.join(outputDir, `${safeJobId}.status.json`);
+    const renderScript = path.resolve(process.cwd(), 'render-engine', 'render.py');
+
+    if (!blender.binPath) {
+      return res.json({
+        dispatched: false,
+        awaitingCloudSetup: true,
+        renderJobId,
+        message:
+          'Blender binary is missing on host and CLOUD_FUNCTION_DISPATCH_URL is not configured. Deploy Cloud Run Job or install Blender.',
+      });
+    }
+
+    if (!fs.existsSync(localGlb) || !fs.existsSync(localManifest)) {
+      return res.status(400).json({
+        dispatched: false,
+        renderJobId,
+        message: `Local scene inputs missing on host (${localGlb}). Upload inputs before dispatching.`,
+      });
+    }
+
+    fs.mkdirSync(outputDir, { recursive: true });
+
+    const baseStages: ServerRenderStage[] = Array.isArray(initialStages) && initialStages.length === 9
+      ? initialStages
+      : [
+          { id: 'scene_export', label: 'Scene Export', status: 'success', detail: 'Three.js scene cloned cleanly' },
+          { id: 'glb_validation', label: 'GLB Validation', status: 'success', detail: 'Valid binary glTF verified' },
+          {
+            id: 'firebase_upload',
+            label: 'Firebase Upload',
+            status: firebaseStorageError ? 'warning' : 'success',
+            detail: firebaseStorageError
+              ? `Firebase Storage unavailable; staged on ERP host (${localGlb})`
+              : `Uploaded to ${glbStoragePath}`,
+            error: firebaseStorageError || undefined,
+          },
+          { id: 'render_job_creation', label: 'Render Job Creation', status: 'success', detail: `Firestore renderJobs/${safeJobId} created` },
+          { id: 'queue_dispatch', label: 'Queue Dispatch', status: 'success', detail: `Dispatched to local ${blender.version} CPU worker` },
+          { id: 'blender_execution', label: 'Blender Execution', status: 'running', detail: `Starting ${blender.version} Cycles CPU (${width}x${height}, ${samples} samples)...` },
+          { id: 'png_generation', label: 'PNG Generation', status: 'pending', detail: 'Waiting for Cycles frame completion' },
+          { id: 'storage_upload', label: 'Storage Upload', status: 'pending', detail: 'Waiting for PNG output' },
+          { id: 'frontend_display', label: 'Frontend Display', status: 'pending', detail: 'Waiting for output URL' },
+        ];
+
+    const telemetry: LocalRenderTelemetry = {
+      renderJobId: safeJobId,
+      projectId: safeProject,
+      designVersion: Math.max(1, Number(designVersion) || 1),
+      status: 'preparing_scene',
+      progressPct: 15,
+      statusMessage: `Launched ${blender.version} CPU Cycles worker...`,
+      workerMode: 'local_blender_cpu',
+      workerDevice: 'CPU',
+      blenderVersion: blender.version || 'Blender 4.2',
+      logs: [`[Dispatch] Spawning ${blender.binPath} --background --python-exit-code 1 --python ${renderScript}`],
+      stages: baseStages,
+      updatedAt: new Date().toISOString(),
+    };
+    renderTelemetryStore.set(safeJobId, telemetry);
+
+    const setStage = (id: string, patch: Partial<ServerRenderStage>) => {
+      const idx = telemetry.stages.findIndex((s) => s.id === id);
+      if (idx >= 0) {
+        telemetry.stages[idx] = {
+          ...telemetry.stages[idx],
+          ...patch,
+          timestamp: new Date().toISOString(),
+        };
+      }
+      telemetry.updatedAt = new Date().toISOString();
+    };
+
+    // Update Firestore immediately that worker has started preparing scene
+    void patchFirestoreRenderJob(idToken, safeJobId, {
+      status: 'preparing_scene',
+      progressPct: 15,
+      workerMode: 'local_blender_cpu',
+      workerDevice: 'CPU',
+      dispatchState: 'dispatched',
+      statusMessage: telemetry.statusMessage,
+      diagnostics: telemetry.stages,
+    });
+
+    const startedAt = Date.now();
+    const child = spawn(
+      blender.binPath,
+      [
+        '--background',
+        '--python-exit-code',
+        '1',
+        '--python',
+        renderScript,
+        '--',
+        `--job-id=${safeJobId}`,
+        `--glb-file=${localGlb}`,
+        `--manifest-file=${localManifest}`,
+        `--output-png=${localPng}`,
+        `--status-file=${statusFile}`,
+      ],
+      {
+        cwd: process.cwd(),
+        env: { ...process.env, RENDER_DEVICE: 'CPU' },
+      }
+    );
+
+    let lastProgressSync = 0;
+    const handleOutputChunk = (chunk: Buffer, isErr = false) => {
+      const lines = chunk.toString('utf-8').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+      for (const line of lines) {
+        telemetry.logs.push(isErr ? `[stderr] ${line}` : line);
+        if (telemetry.logs.length > 120) telemetry.logs.shift();
+
+        // Parse Cycles sample progress e.g. "Fra:1 Mem:45.2M | Sample 12/32"
+        const sampleMatch = line.match(/Sample\s+(\d+)\s*\/\s*(\d+)/i);
+        if (sampleMatch) {
+          const cur = Number(sampleMatch[1]);
+          const tot = Math.max(1, Number(sampleMatch[2]));
+          const pct = Math.min(88, Math.max(25, Math.round(25 + (cur / tot) * 60)));
+          telemetry.status = 'rendering';
+          telemetry.progressPct = pct;
+          telemetry.statusMessage = `Cycles CPU rendering sample ${cur}/${tot} (${width}×${height})...`;
+          setStage('blender_execution', {
+            status: 'running',
+            detail: `Cycles CPU sample ${cur}/${tot} at ${width}×${height}`,
+          });
+
+          const now = Date.now();
+          if (now - lastProgressSync > 2500) {
+            lastProgressSync = now;
+            void patchFirestoreRenderJob(idToken, safeJobId, {
+              status: 'rendering',
+              progressPct: pct,
+              statusMessage: telemetry.statusMessage,
+              diagnostics: telemetry.stages,
+            });
+          }
+        }
+      }
+    };
+
+    child.stdout.on('data', (chunk) => handleOutputChunk(chunk, false));
+    child.stderr.on('data', (chunk) => handleOutputChunk(chunk, true));
+
+    child.on('close', async (code) => {
+      const durationSec = Number(((Date.now() - startedAt) / 1000).toFixed(2));
+      const pngExists = fs.existsSync(localPng);
+      const pngStats = pngExists ? fs.statSync(localPng) : null;
+      const pngBufHead = pngExists ? fs.readFileSync(localPng).subarray(0, 8) : Buffer.alloc(0);
+      const validPngHeader =
+        pngBufHead.length >= 8 &&
+        pngBufHead[0] === 0x89 &&
+        pngBufHead[1] === 0x50 &&
+        pngBufHead[2] === 0x4e &&
+        pngBufHead[3] === 0x47;
+
+      if (code === 0 && pngExists && pngStats && pngStats.size > 1024 && validPngHeader) {
+        const publicPath = `/api/render/outputs/${safeProject}/${safeVersion}/${safeJobId}.png`;
+        telemetry.status = 'completed';
+        telemetry.progressPct = 100;
+        telemetry.pngBytes = pngStats.size;
+        telemetry.renderDurationSec = durationSec;
+        telemetry.outputStoragePath = publicPath;
+        telemetry.outputDownloadUrl = publicPath;
+        telemetry.statusMessage = `Cycles CPU render completed in ${durationSec}s (${width}×${height}, ${(pngStats.size / 1024).toFixed(1)} KB PNG).`;
+
+        setStage('blender_execution', {
+          status: 'success',
+          detail: `${blender.version} Cycles CPU finished in ${durationSec}s`,
+        });
+        setStage('png_generation', {
+          status: 'success',
+          detail: `Verified ${width}×${height} PNG (${(pngStats.size / 1024).toFixed(1)} KB, valid PNG signature)`,
+        });
+        setStage('storage_upload', {
+          status: firebaseStorageError ? 'warning' : 'success',
+          detail: firebaseStorageError
+            ? `Saved to ERP artifact store (${publicPath}); Firebase Storage bucket not enabled`
+            : `Saved PNG at ${publicPath}`,
+          error: firebaseStorageError || undefined,
+        });
+        setStage('frontend_display', {
+          status: 'running',
+          detail: 'Ready for Gallery <img> load verification',
+        });
+
+        await patchFirestoreRenderJob(
+          idToken,
+          safeJobId,
+          {
+            status: 'completed',
+            progressPct: 100,
+            statusMessage: telemetry.statusMessage,
+            outputStoragePath: publicPath,
+            outputDownloadUrl: publicPath,
+            renderDurationSec: durationSec,
+            workerDevice: 'CPU',
+            workerMode: 'local_blender_cpu',
+            attempts: 1,
+            diagnostics: telemetry.stages,
+          },
+          ['updatedAt', 'completedAt']
+        );
+      } else {
+        const lastLog = telemetry.logs.slice(-6).join(' | ');
+        const errMsg = `Blender exited with code ${code}; pngExists=${pngExists}; validPng=${validPngHeader}; log=${lastLog}`.slice(
+          0,
+          1500
+        );
+        telemetry.status = 'failed';
+        telemetry.errorDetails = errMsg;
+        telemetry.statusMessage = `Cycles execution failed (exit ${code})`;
+
+        setStage('blender_execution', {
+          status: 'failed',
+          detail: `Blender exited with code ${code}`,
+          error: errMsg,
+        });
+        setStage('png_generation', {
+          status: 'failed',
+          detail: 'Valid PNG output was not produced',
+          error: pngExists ? 'Invalid or truncated PNG file' : 'PNG file missing on disk',
+        });
+
+        await patchFirestoreRenderJob(idToken, safeJobId, {
+          status: 'failed',
+          dispatchState: 'failed',
+          statusMessage: telemetry.statusMessage,
+          errorDetails: errMsg,
+          attempts: 1,
+          diagnostics: telemetry.stages,
+        });
+      }
+    });
+
     return res.json({
-      dispatched: false,
-      awaitingCloudSetup: true,
-      renderJobId,
-      message:
-        'GLB + manifest uploaded and Firestore job queued. Deploy /functions & /render-engine to Cloud Run Jobs and set CLOUD_FUNCTION_DISPATCH_URL to execute automated Cycles renders.',
+      dispatched: true,
+      workerMode: 'local_blender_cpu',
+      blenderVersion: blender.version,
+      renderJobId: safeJobId,
+      message: `Dispatched to ${blender.version} CPU Cycles worker (${width}×${height}, ${samples} samples).`,
     });
   } catch (err: any) {
     const status = /token|authorization/i.test(err?.message || '') ? 401 : 500;
@@ -1154,9 +1622,12 @@ app.post('/api/render/dispatch', async (req: Request, res: Response) => {
 });
 
 app.get('/api/render/health', (_req: Request, res: Response) => {
+  const blender = resolveBlenderBinary();
   res.json({
     ok: true,
     cloudDispatchConfigured: Boolean(process.env.CLOUD_FUNCTION_DISPATCH_URL),
+    localBlenderAvailable: Boolean(blender.binPath),
+    blenderVersion: blender.version,
     workerImageSource: '/render-engine/Dockerfile',
     functionsSource: '/functions/src/index.ts',
   });

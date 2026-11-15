@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import * as THREE from 'three';
 import {
   Camera,
@@ -12,12 +12,16 @@ import {
   Sun,
   X,
   AlertTriangle,
+  Terminal,
+  ShieldAlert,
 } from 'lucide-react';
 import {
   RENDER_CAMERA_PRESETS,
   RENDER_LIGHTING_PRESETS,
   RENDER_QUALITY_PRESETS,
+  RENDER_STAGE_DEFINITIONS,
   RenderCameraPreset,
+  RenderDiagnosticStage,
   RenderJobRecord,
   RenderLightingPreset,
   RenderQualityPreset,
@@ -26,7 +30,11 @@ import {
 import { useStudioStore } from '../store/useStudioStore';
 import { exportSceneToGlb } from '../rendering/exportScene';
 import { buildSceneManifestV2 } from '../rendering/sceneManifest';
-import { submitBlenderRenderJob } from '../rendering/renderService';
+import {
+  fetchLocalRenderTelemetry,
+  LocalRenderTelemetryResponse,
+  submitBlenderRenderJob,
+} from '../rendering/renderService';
 
 interface RenderStudioModalProps {
   isOpen: boolean;
@@ -61,11 +69,82 @@ export function RenderStudioModal({
   const [lastSubmittedJobId, setLastSubmittedJobId] = useState<string | null>(null);
   const [dispatchNotice, setDispatchNotice] = useState<string | null>(null);
   const [verifiedManifest, setVerifiedManifest] = useState<SceneManifestV2 | null>(null);
+  const [diagnosticStages, setDiagnosticStages] = useState<RenderDiagnosticStage[]>(() =>
+    RENDER_STAGE_DEFINITIONS.map((d) => ({
+      id: d.id,
+      label: d.label,
+      status: 'pending',
+      detail: 'Ready',
+    }))
+  );
+  const [liveTelemetry, setLiveTelemetry] = useState<LocalRenderTelemetryResponse | null>(null);
+  const [frontendImgState, setFrontendImgState] = useState<'idle' | 'loaded' | 'error'>('idle');
+  const [frontendImgInfo, setFrontendImgInfo] = useState<string | null>(null);
+  const [showBlenderLogs, setShowBlenderLogs] = useState(false);
 
   const trackedJob = useMemo(
     () => activeJobs.find((j) => j.renderJobId === lastSubmittedJobId || j.id === lastSubmittedJobId) || null,
     [activeJobs, lastSubmittedJobId]
   );
+
+  // Poll /api/render/status/:jobId while a submitted job is executing locally
+  useEffect(() => {
+    if (!isOpen || !lastSubmittedJobId) return;
+    let cancelled = false;
+
+    const poll = async () => {
+      const tel = await fetchLocalRenderTelemetry(lastSubmittedJobId);
+      if (!cancelled && tel) {
+        setLiveTelemetry(tel);
+      }
+    };
+
+    void poll();
+    const timer = setInterval(() => {
+      void poll();
+    }, 1500);
+
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [isOpen, lastSubmittedJobId]);
+
+  const effectiveStages = useMemo(() => {
+    const base =
+      liveTelemetry?.stages && liveTelemetry.stages.length === 9
+        ? liveTelemetry.stages
+        : trackedJob?.diagnostics && trackedJob.diagnostics.length === 9
+          ? trackedJob.diagnostics
+          : diagnosticStages;
+
+    return base.map((stage) => {
+      if (stage.id !== 'frontend_display') return stage;
+      if (frontendImgState === 'loaded') {
+        return {
+          ...stage,
+          status: 'success' as const,
+          detail: frontendImgInfo || 'Rendered PNG loaded cleanly inside ERP UI',
+        };
+      }
+      if (frontendImgState === 'error') {
+        return {
+          ...stage,
+          status: 'failed' as const,
+          detail: 'Browser failed to decode rendered PNG image',
+          error: frontendImgInfo || 'Image onError fired',
+        };
+      }
+      return stage;
+    });
+  }, [liveTelemetry, trackedJob, diagnosticStages, frontendImgState, frontendImgInfo]);
+
+  const effectiveOutputUrl =
+    liveTelemetry?.outputDownloadUrl || trackedJob?.outputDownloadUrl || trackedJob?.outputStoragePath || null;
+
+  const effectiveStatus = liveTelemetry?.status || trackedJob?.status;
+  const effectiveProgress = liveTelemetry?.progressPct ?? trackedJob?.progressPct ?? 10;
+  const effectiveMessage = liveTelemetry?.statusMessage || trackedJob?.statusMessage;
 
   if (!isOpen) return null;
 
@@ -138,6 +217,9 @@ export function RenderStudioModal({
     setIsSubmitting(true);
     setErrorMsg(null);
     setDispatchNotice(null);
+    setLiveTelemetry(null);
+    setFrontendImgState('idle');
+    setFrontendImgInfo(null);
 
     try {
       const { scene: threeScene, camera: threeCamera } = getThreeRefs();
@@ -153,10 +235,12 @@ export function RenderStudioModal({
         cameraPreset,
         lightingPreset,
         storeIdFallback,
+        onDiagnosticsUpdate: (stages) => setDiagnosticStages(stages),
       });
 
       setLastSubmittedJobId(result.job.renderJobId);
       setVerifiedManifest(result.manifest);
+      setDiagnosticStages(result.stages);
       setDispatchNotice(result.dispatchNotice || null);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to submit Blender Cycles render job.');
@@ -177,7 +261,7 @@ export function RenderStudioModal({
             <div>
               <h2 className="text-base font-bold tracking-tight">Blender Cycles Photorealistic Render Studio</h2>
               <p className="text-xs text-slate-300">
-                GLB Binary Export (metres) · Physically Based Shaders · Google Cloud Run Jobs
+                GLB Binary Export (metres) · Physically Based Shaders · Cycles CPU / Cloud Run Worker
               </p>
             </div>
           </div>
@@ -360,54 +444,131 @@ export function RenderStudioModal({
             </div>
           )}
 
-          {/* Live Firestore Job Status */}
-          {trackedJob && (
-            <div className="p-4 rounded-lg border border-slate-200 bg-slate-900 text-slate-100 space-y-2">
-              <div className="flex items-center justify-between">
+          {/* 9-Stage Pipeline Diagnostics & Live Output */}
+          {(isSubmitting || lastSubmittedJobId || trackedJob) && (
+            <div className="p-4 rounded-lg border border-slate-200 bg-slate-900 text-slate-100 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="font-bold text-sm flex items-center gap-2">
-                  {trackedJob.status === 'completed' ? (
+                  {effectiveStatus === 'completed' ? (
                     <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                  ) : trackedJob.status === 'failed' ? (
+                  ) : effectiveStatus === 'failed' ? (
                     <AlertTriangle className="w-4 h-4 text-rose-400" />
                   ) : (
                     <Loader2 className="w-4 h-4 text-amber-400 animate-spin" />
                   )}
-                  Job {trackedJob.renderJobId}
+                  Job {lastSubmittedJobId || trackedJob?.renderJobId}
                 </div>
-                <span className="px-2 py-0.5 rounded bg-slate-800 border border-slate-700 font-mono text-[11px] uppercase text-amber-300">
-                  {trackedJob.status.replace('_', ' ')}
-                </span>
+                <div className="flex items-center gap-2">
+                  {liveTelemetry?.logs && liveTelemetry.logs.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowBlenderLogs((v) => !v)}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] text-slate-300"
+                    >
+                      <Terminal className="w-3 h-3 text-amber-400" />
+                      {showBlenderLogs ? 'Hide Cycles Log' : 'View Cycles Log'}
+                    </button>
+                  )}
+                  <span className="px-2 py-0.5 rounded bg-slate-800 border border-slate-700 font-mono text-[11px] uppercase text-amber-300">
+                    {(effectiveStatus || 'preparing').replace('_', ' ')}
+                  </span>
+                </div>
               </div>
+
               <div className="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
                 <div
                   className={`h-full transition-all duration-300 ${
-                    trackedJob.status === 'failed'
+                    effectiveStatus === 'failed'
                       ? 'bg-rose-500'
-                      : trackedJob.status === 'completed'
+                      : effectiveStatus === 'completed'
                         ? 'bg-emerald-500'
                         : 'bg-amber-400'
                   }`}
-                  style={{ width: `${Math.max(8, trackedJob.progressPct || 10)}%` }}
+                  style={{ width: `${Math.max(8, effectiveProgress)}%` }}
                 />
               </div>
-              <p className="text-[11px] text-slate-300">{trackedJob.statusMessage}</p>
-              {trackedJob.status === 'completed' && (
-                <button
-                  onClick={() => {
-                    onClose();
-                    onOpenGallery();
-                  }}
-                  className="mt-1 inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-semibold"
-                >
-                  <ImageIcon className="w-3.5 h-3.5" /> View Rendered Output in Gallery
-                </button>
+
+              {effectiveMessage && <p className="text-[11px] text-slate-300">{effectiveMessage}</p>}
+
+              {/* Honest 9-Stage Checklist */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+                {effectiveStages.map((st, idx) => {
+                  const badgeStyle =
+                    st.status === 'success'
+                      ? 'border-emerald-700/70 bg-emerald-950/50 text-emerald-300'
+                      : st.status === 'warning'
+                        ? 'border-amber-600/70 bg-amber-950/40 text-amber-200'
+                        : st.status === 'failed'
+                          ? 'border-rose-700/70 bg-rose-950/60 text-rose-200'
+                          : st.status === 'running'
+                            ? 'border-sky-600/70 bg-sky-950/40 text-sky-200'
+                            : 'border-slate-800 bg-slate-950/40 text-slate-400';
+                  return (
+                    <div key={st.id} className={`p-2 rounded border text-[11px] space-y-0.5 ${badgeStyle}`}>
+                      <div className="flex items-center justify-between gap-1 font-semibold">
+                        <span>
+                          {idx + 1}. {st.label}
+                        </span>
+                        <span className="uppercase text-[10px] font-mono">{st.status}</span>
+                      </div>
+                      <div className="text-[10px] opacity-90 line-clamp-2">{st.detail}</div>
+                      {st.error && (
+                        <div className="text-[10px] text-rose-300 font-mono flex items-start gap-1 pt-0.5">
+                          <ShieldAlert className="w-3 h-3 shrink-0 mt-0.5" />
+                          <span className="break-words">{st.error}</span>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {showBlenderLogs && liveTelemetry?.logs && (
+                <pre className="p-2.5 rounded bg-black/70 border border-slate-800 text-[10px] font-mono text-emerald-300 max-h-36 overflow-y-auto whitespace-pre-wrap">
+                  {liveTelemetry.logs.slice(-25).join('\n')}
+                </pre>
+              )}
+
+              {effectiveStatus === 'completed' && effectiveOutputUrl && (
+                <div className="space-y-2 pt-1">
+                  <div className="rounded-lg overflow-hidden border border-slate-700 bg-black aspect-video flex items-center justify-center">
+                    <img
+                      src={effectiveOutputUrl}
+                      alt={activeProject?.name || 'Cycles Render Output'}
+                      className="w-full h-full object-contain"
+                      onLoad={(e) => {
+                        const img = e.currentTarget;
+                        setFrontendImgState('loaded');
+                        setFrontendImgInfo(`Loaded ${img.naturalWidth}×${img.naturalHeight}px PNG cleanly`);
+                      }}
+                      onError={() => {
+                        setFrontendImgState('error');
+                        setFrontendImgInfo(`Failed loading image from ${effectiveOutputUrl}`);
+                      }}
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-mono text-[10px] text-slate-400">
+                      Output: {effectiveOutputUrl}
+                    </span>
+                    <button
+                      onClick={() => {
+                        onClose();
+                        onOpenGallery();
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-semibold"
+                    >
+                      <ImageIcon className="w-3.5 h-3.5" /> Open Full Gallery
+                    </button>
+                  </div>
+                </div>
               )}
             </div>
           )}
 
-          {dispatchNotice && !trackedJob?.outputStoragePath && (
+          {dispatchNotice && !effectiveOutputUrl && (
             <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-[11px]">
-              <strong>Cloud Dispatcher Note:</strong> {dispatchNotice}
+              <strong>Dispatcher Notice:</strong> {dispatchNotice}
             </div>
           )}
 
@@ -421,7 +582,7 @@ export function RenderStudioModal({
         {/* Footer */}
         <div className="px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-3">
           <div className="text-[11px] text-slate-500">
-            Outputs save directly to Firebase Storage under <span className="font-mono">render-outputs/</span>.
+            Executes genuine Blender 4.2 Cycles on CPU (or Cloud Run GPU when configured).
           </div>
           <div className="flex items-center gap-2">
             <button
@@ -436,7 +597,7 @@ export function RenderStudioModal({
               className="inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-slate-950 text-xs font-bold shadow-sm transition-colors"
             >
               {isSubmitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-              {isSubmitting ? 'Exporting GLB & Queuing...' : `Start Cycles Render (${width}×${height})`}
+              {isSubmitting ? 'Exporting GLB & Dispatching...' : `Start Cycles Render (${width}×${height})`}
             </button>
           </div>
         </div>

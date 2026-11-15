@@ -192,6 +192,40 @@ export interface SceneManifestV2 {
   glbValidation: GlbValidationReport;
 }
 
+export type RenderDiagnosticStageId =
+  | 'scene_export'
+  | 'glb_validation'
+  | 'firebase_upload'
+  | 'render_job_creation'
+  | 'queue_dispatch'
+  | 'blender_execution'
+  | 'png_generation'
+  | 'storage_upload'
+  | 'frontend_display';
+
+export type RenderDiagnosticStageStatus = 'pending' | 'running' | 'success' | 'warning' | 'failed';
+
+export interface RenderDiagnosticStage {
+  id: RenderDiagnosticStageId;
+  label: string;
+  status: RenderDiagnosticStageStatus;
+  detail: string;
+  error?: string;
+  timestamp?: string;
+}
+
+export const RENDER_STAGE_DEFINITIONS: { id: RenderDiagnosticStageId; label: string }[] = [
+  { id: 'scene_export', label: 'Scene Export' },
+  { id: 'glb_validation', label: 'GLB Validation' },
+  { id: 'firebase_upload', label: 'Firebase Upload' },
+  { id: 'render_job_creation', label: 'Render Job Creation' },
+  { id: 'queue_dispatch', label: 'Queue Dispatch' },
+  { id: 'blender_execution', label: 'Blender Execution' },
+  { id: 'png_generation', label: 'PNG Generation' },
+  { id: 'storage_upload', label: 'Storage Upload' },
+  { id: 'frontend_display', label: 'Frontend Display' },
+];
+
 export interface RenderJobRecord {
   id: string;
   renderJobId: string;
@@ -218,10 +252,13 @@ export interface RenderJobRecord {
   outputStoragePath?: string;
   outputDownloadUrl?: string;
   workerDevice?: 'CPU' | 'CUDA' | 'OPTIX';
+  workerMode?: 'cloud_run' | 'local_blender_cpu';
   renderDurationSec?: number;
   attempts?: number;
   dispatchState?: 'dispatched' | 'awaiting_cloud_worker' | 'failed';
   errorDetails?: string;
+  storageWarning?: string;
+  diagnostics?: RenderDiagnosticStage[];
   createdBy: string;
   createdByUid?: string;
   createdAt?: Timestamp | string | null;

@@ -37,11 +37,36 @@ def _hex_to_linear_rgba(hex_color: str, alpha: float = 1.0) -> Tuple[float, floa
     return (srgb_to_linear(r_s), srgb_to_linear(g_s), srgb_to_linear(b_s), alpha)
 
 
-def _set_input_safe(node: bpy.types.Node, names: Tuple[str, ...], value: Any) -> None:
+def _set_input_safe(node: bpy.types.Node, names: Tuple[str, ...], value: Any, socket_type: str | None = None) -> None:
+    if socket_type is not None:
+        for sock in node.inputs:
+            if sock.name in names and sock.type == socket_type:
+                sock.default_value = value
+                return
     for name in names:
         if name in node.inputs:
             node.inputs[name].default_value = value
             return
+
+
+def _find_input_socket(node: bpy.types.Node, name: str, socket_type: str | None = None) -> Any:
+    if socket_type is not None:
+        for sock in node.inputs:
+            if sock.name == name and sock.type == socket_type:
+                return sock
+    if name in node.inputs:
+        return node.inputs[name]
+    return None
+
+
+def _find_output_socket(node: bpy.types.Node, name: str, socket_type: str | None = None) -> Any:
+    if socket_type is not None:
+        for sock in node.outputs:
+            if sock.name == name and sock.type == socket_type:
+                return sock
+    if name in node.outputs:
+        return node.outputs[name]
+    return None
 
 
 def _build_cycles_shader(mat: bpy.types.Material, spec: Dict[str, Any]) -> None:
@@ -123,11 +148,19 @@ def _build_cycles_shader(mat: bpy.types.Material, spec: Dict[str, Any]) -> None:
             mix = nodes.new("ShaderNodeMix")
             mix.data_type = "RGBA"
             mix.location = (-120, 140)
-            mix.inputs["Factor"].default_value = 0.25
-            mix.inputs["A"].default_value = primary_rgba
-            mix.inputs["B"].default_value = secondary_rgba
-            links.new(voronoi.outputs["Distance"], mix.inputs["Factor"])
-            links.new(mix.outputs["Result"], bsdf.inputs["Base Color"])
+            fac_sock = _find_input_socket(mix, "Factor", "VALUE")
+            a_sock = _find_input_socket(mix, "A", "RGBA")
+            b_sock = _find_input_socket(mix, "B", "RGBA")
+            res_sock = _find_output_socket(mix, "Result", "RGBA")
+            if fac_sock is not None:
+                fac_sock.default_value = 0.25
+                links.new(voronoi.outputs["Distance"], fac_sock)
+            if a_sock is not None:
+                a_sock.default_value = primary_rgba
+            if b_sock is not None:
+                b_sock.default_value = secondary_rgba
+            if res_sock is not None:
+                links.new(res_sock, bsdf.inputs["Base Color"])
         elif pattern == "matte_plaster":
             noise.inputs["Scale"].default_value = 28.0
             bump = nodes.new("ShaderNodeBump")
@@ -155,10 +188,18 @@ def _build_cycles_shader(mat: bpy.types.Material, spec: Dict[str, Any]) -> None:
         mix = nodes.new("ShaderNodeMix")
         mix.data_type = "RGBA"
         mix.location = (-120, 160)
-        mix.inputs["A"].default_value = primary_rgba
-        mix.inputs["B"].default_value = secondary_rgba
-        links.new(wave.outputs["Fac"], mix.inputs["Factor"])
-        links.new(mix.outputs["Result"], bsdf.inputs["Base Color"])
+        fac_sock = _find_input_socket(mix, "Factor", "VALUE")
+        a_sock = _find_input_socket(mix, "A", "RGBA")
+        b_sock = _find_input_socket(mix, "B", "RGBA")
+        res_sock = _find_output_socket(mix, "Result", "RGBA")
+        if a_sock is not None:
+            a_sock.default_value = primary_rgba
+        if b_sock is not None:
+            b_sock.default_value = secondary_rgba
+        if fac_sock is not None:
+            links.new(wave.outputs["Fac"], fac_sock)
+        if res_sock is not None:
+            links.new(res_sock, bsdf.inputs["Base Color"])
 
         bump = nodes.new("ShaderNodeBump")
         bump.location = (-80, -200)
@@ -229,6 +270,29 @@ def _build_cycles_shader(mat: bpy.types.Material, spec: Dict[str, Any]) -> None:
             _set_input_safe(bsdf, ("Anisotropic",), 0.30)
 
 
+BUILTIN_FALLBACK_SPECS: Dict[str, Dict[str, Any]] = {
+    "builtin_appliance_steel": {
+        "pbrClass": "stainless_steel",
+        "baseColorHex": "#2c323b",
+        "roughness": 0.28,
+        "metallic": 0.82,
+    },
+    "builtin_glass_dark": {
+        "pbrClass": "glass",
+        "baseColorHex": "#11161d",
+        "roughness": 0.06,
+        "coatWeight": 0.95,
+        "transmissionWeight": 0.55,
+    },
+    "builtin_accent_amber": {
+        "pbrClass": "brass",
+        "baseColorHex": "#c8a35a",
+        "roughness": 0.30,
+        "metallic": 0.88,
+    },
+}
+
+
 def apply_pbr_materials(manifest: Dict[str, Any]) -> int:
     """Upgrades imported GLB materials to full Cycles PBR node trees using manifest specs."""
     mat_specs: Dict[str, Dict[str, Any]] = manifest.get("materials", {})
@@ -238,7 +302,7 @@ def apply_pbr_materials(manifest: Dict[str, Any]) -> int:
         mat_name = mat.name
         # Strip Blender's .001 deduplication suffix when matching manifest material IDs
         base_id = mat_name.split(".")[0]
-        spec = mat_specs.get(mat_name) or mat_specs.get(base_id)
+        spec = mat_specs.get(mat_name) or mat_specs.get(base_id) or BUILTIN_FALLBACK_SPECS.get(base_id)
 
         if not spec:
             # Try substring match against known materialIds

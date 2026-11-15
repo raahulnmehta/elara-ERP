@@ -8,6 +8,10 @@ export async function resolveRenderOutputUrl(job: RenderJobRecord): Promise<stri
   if (job.outputDownloadUrl) return job.outputDownloadUrl;
   if (!job.outputStoragePath) return null;
 
+  if (job.outputStoragePath.startsWith('/api/render/outputs/')) {
+    return job.outputStoragePath;
+  }
+
   const cached = resolvedUrlCache.get(job.outputStoragePath);
   if (cached) return cached;
 
