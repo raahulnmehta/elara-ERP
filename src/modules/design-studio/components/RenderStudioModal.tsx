@@ -31,9 +31,14 @@ import { useStudioStore } from '../store/useStudioStore';
 import { exportSceneToGlb } from '../rendering/exportScene';
 import { buildSceneManifestV2 } from '../rendering/sceneManifest';
 import {
+  checkFirebaseStorageReadiness,
   fetchLocalRenderTelemetry,
+  FirebaseStorageNotProvisionedError,
   LocalRenderTelemetryResponse,
+  StorageHealthStatus,
+  StorageRoundtripReport,
   submitBlenderRenderJob,
+  verifyFirebaseStorageRoundtrip,
 } from '../rendering/renderService';
 
 interface RenderStudioModalProps {
@@ -81,15 +86,60 @@ export function RenderStudioModal({
   const [frontendImgState, setFrontendImgState] = useState<'idle' | 'loaded' | 'error'>('idle');
   const [frontendImgInfo, setFrontendImgInfo] = useState<string | null>(null);
   const [showBlenderLogs, setShowBlenderLogs] = useState(false);
+  const [storageHealth, setStorageHealth] = useState<StorageHealthStatus | null>(null);
+  const [isCheckingStorage, setIsCheckingStorage] = useState(false);
+  const [isTestingRoundtrip, setIsTestingRoundtrip] = useState(false);
+  const [roundtripReport, setRoundtripReport] = useState<StorageRoundtripReport | null>(null);
+  const [missingBucketInfo, setMissingBucketInfo] = useState<{
+    bucketName: string;
+    projectId: string;
+    consoleUrl: string;
+  } | null>(null);
 
   const trackedJob = useMemo(
     () => activeJobs.find((j) => j.renderJobId === lastSubmittedJobId || j.id === lastSubmittedJobId) || null,
     [activeJobs, lastSubmittedJobId]
   );
 
-  // Poll /api/render/status/:jobId while a submitted job is executing locally
+  // Check real Firebase Storage bucket readiness when Render Studio opens
   useEffect(() => {
-    if (!isOpen || !lastSubmittedJobId) return;
+    if (!isOpen) return;
+    let cancelled = false;
+    setIsCheckingStorage(true);
+    void checkFirebaseStorageReadiness()
+      .then((status) => {
+        if (cancelled) return;
+        setStorageHealth(status);
+        if (!status.bucketExists) {
+          setMissingBucketInfo({
+            bucketName: status.storageBucket || '(unconfigured)',
+            projectId: status.projectId,
+            consoleUrl: status.consoleUrl,
+          });
+        } else {
+          setMissingBucketInfo(null);
+        }
+      })
+      .catch(() => {
+        // Ignored until user submits render or clicks verify
+      })
+      .finally(() => {
+        if (!cancelled) setIsCheckingStorage(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen]);
+
+  // Poll /api/render/status/:jobId only while job is actively executing
+  const trackedTerminal =
+    trackedJob?.status === 'completed' ||
+    trackedJob?.status === 'failed' ||
+    liveTelemetry?.status === 'completed' ||
+    liveTelemetry?.status === 'failed';
+
+  useEffect(() => {
+    if (!isOpen || !lastSubmittedJobId || trackedTerminal) return;
     let cancelled = false;
 
     const poll = async () => {
@@ -108,7 +158,7 @@ export function RenderStudioModal({
       cancelled = true;
       clearInterval(timer);
     };
-  }, [isOpen, lastSubmittedJobId]);
+  }, [isOpen, lastSubmittedJobId, trackedTerminal]);
 
   const effectiveStages = useMemo(() => {
     const base =
@@ -213,6 +263,33 @@ export function RenderStudioModal({
     URL.revokeObjectURL(url);
   };
 
+  const handleVerifyStorageRoundtrip = async () => {
+    setIsTestingRoundtrip(true);
+    setErrorMsg(null);
+    setRoundtripReport(null);
+    try {
+      const report = await verifyFirebaseStorageRoundtrip();
+      setRoundtripReport(report);
+      const fresh = await checkFirebaseStorageReadiness().catch(() => null);
+      if (fresh) {
+        setStorageHealth(fresh);
+        setMissingBucketInfo(
+          fresh.bucketExists
+            ? null
+            : {
+                bucketName: fresh.storageBucket || '(unconfigured)',
+                projectId: fresh.projectId,
+                consoleUrl: fresh.consoleUrl,
+              }
+        );
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Firebase Storage verification test failed.');
+    } finally {
+      setIsTestingRoundtrip(false);
+    }
+  };
+
   const handleSubmitCyclesRender = async () => {
     setIsSubmitting(true);
     setErrorMsg(null);
@@ -242,8 +319,19 @@ export function RenderStudioModal({
       setVerifiedManifest(result.manifest);
       setDiagnosticStages(result.stages);
       setDispatchNotice(result.dispatchNotice || null);
+      setMissingBucketInfo(null);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to submit Blender Cycles render job.');
+      if (err instanceof FirebaseStorageNotProvisionedError) {
+        setMissingBucketInfo({
+          bucketName: err.bucketName,
+          projectId: err.projectId,
+          consoleUrl: err.consoleUrl,
+        });
+        setDiagnosticStages(err.stages);
+        setErrorMsg(err.message);
+      } else {
+        setErrorMsg(err instanceof Error ? err.message : 'Failed to submit Blender Cycles render job.');
+      }
     } finally {
       setIsSubmitting(false);
     }
@@ -566,6 +654,81 @@ export function RenderStudioModal({
             </div>
           )}
 
+          {/* Firebase Storage Readiness & Console Setup Gate */}
+          <div
+            className={`p-4 rounded-lg border space-y-2.5 ${
+              missingBucketInfo
+                ? 'bg-rose-50 border-rose-300 text-rose-950'
+                : storageHealth?.bucketExists
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
+                  : 'bg-slate-50 border-slate-200 text-slate-800'
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="font-bold flex items-center gap-1.5">
+                {isCheckingStorage ? (
+                  <Loader2 className="w-4 h-4 animate-spin text-slate-500" />
+                ) : missingBucketInfo ? (
+                  <AlertTriangle className="w-4 h-4 text-rose-600" />
+                ) : storageHealth?.bucketExists ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                ) : (
+                  <ShieldAlert className="w-4 h-4 text-amber-600" />
+                )}
+                <span>
+                  Firebase Storage Bucket:{' '}
+                  <code className="font-mono">{storageHealth?.storageBucket || missingBucketInfo?.bucketName || 'Checking...'}</code>
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={handleVerifyStorageRoundtrip}
+                disabled={isTestingRoundtrip}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 font-semibold text-[11px]"
+              >
+                {isTestingRoundtrip ? <Loader2 className="w-3 h-3 animate-spin" /> : <CheckCircle2 className="w-3 h-3 text-sky-600" />}
+                {isTestingRoundtrip ? 'Testing Storage...' : 'Verify Storage & Run Roundtrip Test'}
+              </button>
+            </div>
+
+            {missingBucketInfo && (
+              <div className="text-[11px] space-y-1.5 text-rose-900">
+                <p className="font-semibold">
+                  Rendering workflow stopped: bucket <code className="font-mono">{missingBucketInfo.bucketName}</code> returned HTTP 404 (The specified bucket does not exist).
+                </p>
+                <ol className="list-decimal list-inside space-y-1">
+                  <li>
+                    Open Firebase Console Storage for project <code className="font-mono">{missingBucketInfo.projectId}</code>:{' '}
+                    <code className="font-mono break-all">{missingBucketInfo.consoleUrl}</code>
+                  </li>
+                  <li>Upgrade the project to the <strong>Blaze (Pay-as-you-go)</strong> billing plan if prompted by Firebase Storage.</li>
+                  <li>Click <strong>Get Started</strong> in Firebase Storage to create the default private bucket (keep Security Rules enforcing signed-in access; do not make it public).</li>
+                  <li>Deploy <code className="font-mono">storage.rules</code> (<code className="font-mono">firebase deploy --only storage</code>) and verify Cloud Run service account has <code className="font-mono">roles/storage.objectAdmin</code>.</li>
+                </ol>
+              </div>
+            )}
+
+            {roundtripReport && (
+              <div className="p-2.5 rounded bg-white/80 border border-slate-200 space-y-1 text-[11px]">
+                <div className={`font-bold ${roundtripReport.ok ? 'text-emerald-700' : 'text-rose-700'}`}>
+                  {roundtripReport.ok
+                    ? `Verified end-to-end Storage tests succeeded on ${roundtripReport.bucket}`
+                    : `Storage verification failed: ${roundtripReport.error || 'Bucket unavailable'}`}
+                </div>
+                {roundtripReport.steps.map((st, idx) => (
+                  <div key={idx} className="flex items-start gap-2 font-mono text-[10px]">
+                    <span className={st.ok ? 'text-emerald-700 font-bold' : 'text-rose-700 font-bold'}>
+                      [{st.ok ? 'PASS' : 'FAIL'}]
+                    </span>
+                    <span className="text-slate-700">
+                      {st.name}: {st.detail}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
           {dispatchNotice && !effectiveOutputUrl && (
             <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-[11px]">
               <strong>Dispatcher Notice:</strong> {dispatchNotice}
@@ -593,11 +756,15 @@ export function RenderStudioModal({
             </button>
             <button
               onClick={handleSubmitCyclesRender}
-              disabled={isSubmitting}
+              disabled={isSubmitting || Boolean(missingBucketInfo)}
               className="inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-slate-950 text-xs font-bold shadow-sm transition-colors"
             >
               {isSubmitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-              {isSubmitting ? 'Exporting GLB & Dispatching...' : `Start Cycles Render (${width}×${height})`}
+              {isSubmitting
+                ? 'Exporting GLB & Uploading...'
+                : missingBucketInfo
+                  ? 'Storage Bucket Required Before Rendering'
+                  : `Start Cycles Render (${width}×${height})`}
             </button>
           </div>
         </div>

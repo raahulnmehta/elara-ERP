@@ -236,6 +236,7 @@ export interface RenderJobRecord {
   projectName: string;
   storeId: string;
   designVersion: number;
+  storageBucket?: string;
   glbStoragePath: string;
   manifestStoragePath: string;
   qualityPreset: RenderQualityPreset;

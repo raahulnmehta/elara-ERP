@@ -9,10 +9,11 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore';
-import { ref, uploadBytes, uploadString } from 'firebase/storage';
+import { deleteObject, getDownloadURL, getMetadata, ref, uploadBytes, uploadString } from 'firebase/storage';
 import * as THREE from 'three';
 import {
   auth,
+  configuredStorageBucket,
   db,
   handleFirestoreError,
   OperationType,
@@ -37,6 +38,54 @@ import { exportSceneToGlb } from './exportScene';
 import { buildSceneManifestV2 } from './sceneManifest';
 
 const COLLECTION_RENDER_JOBS = 'renderJobs';
+
+export interface StorageHealthStatus {
+  projectId: string;
+  storageBucket: string;
+  storageBucketSource: 'env' | 'firebase-applet-config.json' | 'unconfigured';
+  bucketExists: boolean;
+  firebaseRestStatus: number;
+  gcsRestStatus: number;
+  message: string;
+  consoleUrl: string;
+  requiredIamRoles: string[];
+}
+
+export interface StorageRoundtripReport {
+  ok: boolean;
+  bucket: string;
+  steps: {
+    name: string;
+    ok: boolean;
+    detail: string;
+    downloadUrl?: string;
+  }[];
+  error?: string;
+}
+
+export class FirebaseStorageNotProvisionedError extends Error {
+  bucketName: string;
+  projectId: string;
+  consoleUrl: string;
+  stages: RenderDiagnosticStage[];
+
+  constructor(
+    message: string,
+    opts: {
+      bucketName: string;
+      projectId: string;
+      consoleUrl: string;
+      stages: RenderDiagnosticStage[];
+    }
+  ) {
+    super(message);
+    this.name = 'FirebaseStorageNotProvisionedError';
+    this.bucketName = opts.bucketName;
+    this.projectId = opts.projectId;
+    this.consoleUrl = opts.consoleUrl;
+    this.stages = opts.stages;
+  }
+}
 
 export interface SubmitRenderRequest {
   project: DesignStudioProject | null;
@@ -110,9 +159,144 @@ export async function fetchLocalRenderTelemetry(
     });
     if (!resp.ok) return null;
     const data = await resp.json();
+    if (!data?.available) return null;
     return data?.telemetry || null;
   } catch {
     return null;
+  }
+}
+
+export async function checkFirebaseStorageReadiness(): Promise<StorageHealthStatus> {
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error('Authentication required before checking Firebase Storage status.');
+  }
+  const idToken = await user.getIdToken();
+  const resp = await fetch('/api/render/storage-health', {
+    headers: { Authorization: `Bearer ${idToken}` },
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok || !data?.ok) {
+    throw new Error(data?.error || `Storage health endpoint returned HTTP ${resp.status}`);
+  }
+  return data as StorageHealthStatus;
+}
+
+/**
+ * Executes real end-to-end Storage checks once the bucket exists:
+ * 1) Small text probe upload + metadata existence verification
+ * 2) Minimal binary GLB upload + backend worker download verification
+ * 3) Valid 1x1 PNG upload + authenticated retrieval for UI display
+ */
+export async function verifyFirebaseStorageRoundtrip(): Promise<StorageRoundtripReport> {
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error('Sign in with Firebase Auth before running Storage verification.');
+  }
+  const bucket = (storage.app.options.storageBucket || configuredStorageBucket || '').trim();
+  const steps: StorageRoundtripReport['steps'] = [];
+
+  if (!bucket) {
+    return {
+      ok: false,
+      bucket: '',
+      steps: [{ name: 'Bucket Configuration', ok: false, detail: 'storageBucket is empty in firebaseConfig / env.' }],
+      error: 'No Firebase Storage bucket configured.',
+    };
+  }
+
+  try {
+    const health = await checkFirebaseStorageReadiness();
+    steps.push({
+      name: '1. Bucket Existence Check',
+      ok: health.bucketExists,
+      detail: health.message,
+    });
+    if (!health.bucketExists) {
+      return { ok: false, bucket: health.storageBucket || bucket, steps, error: health.message };
+    }
+
+    const idToken = await user.getIdToken();
+    const stamp = Date.now().toString(36);
+
+    // Test 1: Small text file upload & metadata verification (private, user-scoped rule)
+    const probePath = `storage-diagnostics/${user.uid}/probe-${stamp}.txt`;
+    const probeRef = ref(storage, probePath);
+    await uploadString(probeRef, `elara-storage-probe:${stamp}`, 'raw', { contentType: 'text/plain' });
+    const meta = await getMetadata(probeRef);
+    const probeUrl = await getDownloadURL(probeRef);
+    steps.push({
+      name: '2. Test File Upload & Metadata',
+      ok: meta.fullPath === probePath && Number(meta.size) > 0,
+      detail: `Uploaded ${probePath} (${meta.size} bytes) to ${bucket}`,
+      downloadUrl: probeUrl,
+    });
+
+    // Test 2: Sample binary GLB upload & worker download verification
+    // Minimal 20-byte glTF 2.0 binary header + empty JSON chunk header
+    const minimalGlbJson = new TextEncoder().encode('{"asset":{"version":"2.0"}}   ');
+    const totalLen = 12 + 8 + minimalGlbJson.byteLength;
+    const glbBytes = new Uint8Array(totalLen);
+    const dv = new DataView(glbBytes.buffer);
+    glbBytes.set([0x67, 0x6c, 0x54, 0x46], 0); // "glTF"
+    dv.setUint32(4, 2, true); // version 2
+    dv.setUint32(8, totalLen, true);
+    dv.setUint32(12, minimalGlbJson.byteLength, true);
+    glbBytes.set([0x4a, 0x53, 0x4f, 0x4e], 16); // "JSON"
+    glbBytes.set(minimalGlbJson, 20);
+
+    const glbPath = `render-inputs/_storage-verify/v1/probe-${stamp}.glb`;
+    const glbRef = ref(storage, glbPath);
+    await uploadBytes(glbRef, glbBytes, { contentType: 'model/gltf-binary' });
+    const glbUrl = await getDownloadURL(glbRef);
+
+    const workerGlbResp = await fetch('/api/render/verify-worker-download', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({ downloadUrl: glbUrl, expectedKind: 'glb' }),
+    });
+    const workerGlbData = await workerGlbResp.json().catch(() => ({}));
+    if (!workerGlbResp.ok || !workerGlbData?.ok) {
+      throw new Error(workerGlbData?.error || `Worker GLB download verification returned HTTP ${workerGlbResp.status}`);
+    }
+    steps.push({
+      name: '3. Sample GLB Upload & Worker Download',
+      ok: true,
+      detail: `Uploaded ${glbPath} (${glbBytes.byteLength}B); worker downloaded & verified glTF header`,
+      downloadUrl: glbUrl,
+    });
+
+    // Test 3: Test PNG upload & authenticated ERP retrieval
+    const tinyPngBase64 =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=';
+    const pngBinary = Uint8Array.from(atob(tinyPngBase64), (c) => c.charCodeAt(0));
+    const pngPath = `design-studio/_storage-verify/probe-${stamp}.png`;
+    const pngRef = ref(storage, pngPath);
+    await uploadBytes(pngRef, pngBinary, { contentType: 'image/png' });
+    const pngUrl = await getDownloadURL(pngRef);
+
+    const pngCheck = await fetch(pngUrl);
+    if (!pngCheck.ok) {
+      throw new Error(`ERP PNG retrieval failed with HTTP ${pngCheck.status}`);
+    }
+    steps.push({
+      name: '4. Test PNG Upload & ERP Display URL',
+      ok: true,
+      detail: `Uploaded ${pngPath} (${pngBinary.byteLength}B) and verified PNG download URL`,
+      downloadUrl: pngUrl,
+    });
+
+    // Best-effort cleanup of diagnostic test files
+    await Promise.allSettled([deleteObject(probeRef), deleteObject(glbRef), deleteObject(pngRef)]);
+
+    return { ok: true, bucket, steps };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    steps.push({ name: 'Roundtrip Error', ok: false, detail: msg });
+    return { ok: false, bucket, steps, error: msg };
   }
 }
 
@@ -195,26 +379,58 @@ export async function submitBlenderRenderJob(req: SubmitRenderRequest): Promise<
     glbValidation: validation,
   });
 
-  // Stage 3: Upload GLB & manifest to Firebase Storage AND stage on ERP server
-  updateStage('firebase_upload', 'running', 'Uploading GLB & manifest to Firebase Storage...');
+  // Stage 3: Verify configured Firebase Storage bucket exists before continuing workflow
+  updateStage('firebase_upload', 'running', 'Verifying configured Firebase Storage bucket & uploading GLB...');
   const versionSegment = `v${designVersion}`;
   const glbStoragePath = `render-inputs/${projectId}/${versionSegment}/kitchen-scene.glb`;
   const manifestStoragePath = `render-inputs/${projectId}/${versionSegment}/scene-manifest.json`;
   const manifestStr = JSON.stringify(manifest, null, 2);
 
-  let firebaseStorageError: string | undefined;
-  let firebaseUploadOk = false;
+  const bucketName = (storage.app.options.storageBucket || configuredStorageBucket || '').trim();
+  const fbProjectId = (storage.app.options.projectId || 'civic-period-58kj5').trim();
+  const consoleUrl = `https://console.firebase.google.com/project/${encodeURIComponent(fbProjectId)}/storage`;
 
+  if (!bucketName) {
+    const errMsg = `No Firebase Storage bucket configured in environment or firebase-applet-config.json for project "${fbProjectId}".`;
+    updateStage('firebase_upload', 'failed', 'Firebase Storage bucket is not configured', errMsg);
+    throw new FirebaseStorageNotProvisionedError(errMsg, {
+      bucketName: '(unconfigured)',
+      projectId: fbProjectId,
+      consoleUrl,
+      stages: stages.map((s) => ({ ...s })),
+    });
+  }
+
+  const idToken = await currentUser.getIdToken();
+
+  // Verify bucket actually exists using authenticated backend check + REST probe (never assume bucket exists)
   try {
-    // Fast preflight check against Storage REST endpoint so nonexistent buckets report 404 in <1s
-    const bucketName = storage.app.options.storageBucket || 'civic-period-58kj5.firebasestorage.app';
-    const preflight = await fetch(`https://firebasestorage.googleapis.com/v0/b/${encodeURIComponent(bucketName)}/o?maxResults=1`);
-    if (preflight.status === 404) {
-      throw new Error(
-        `Firebase Storage bucket "${bucketName}" returned HTTP 404 Not Found (The specified bucket does not exist). Enable Firebase Storage in Firebase Console.`
+    const storageHealth = await checkFirebaseStorageReadiness();
+    if (!storageHealth.bucketExists) {
+      updateStage(
+        'firebase_upload',
+        'failed',
+        `Firebase Storage bucket "${storageHealth.storageBucket || bucketName}" not found (HTTP 404). Workflow stopped.`,
+        storageHealth.message
       );
+      throw new FirebaseStorageNotProvisionedError(storageHealth.message, {
+        bucketName: storageHealth.storageBucket || bucketName,
+        projectId: storageHealth.projectId || fbProjectId,
+        consoleUrl: storageHealth.consoleUrl || consoleUrl,
+        stages: stages.map((s) => ({ ...s })),
+      });
     }
+  } catch (err) {
+    if (err instanceof FirebaseStorageNotProvisionedError) {
+      throw err;
+    }
+    const msg = err instanceof Error ? err.message : String(err);
+    updateStage('firebase_upload', 'failed', 'Firebase Storage readiness check failed', msg);
+    throw err;
+  }
 
+  // Perform real Firebase Storage upload via Firebase Web SDK
+  try {
     const glbRef = ref(storage, glbStoragePath);
     await uploadBytes(glbRef, new Uint8Array(glbBuffer), {
       contentType: 'model/gltf-binary',
@@ -229,18 +445,43 @@ export async function submitBlenderRenderJob(req: SubmitRenderRequest): Promise<
     await uploadString(manifestRef, manifestStr, 'raw', {
       contentType: 'application/json',
     });
-    firebaseUploadOk = true;
-  } catch (err) {
-    firebaseStorageError = err instanceof Error ? err.message : String(err);
+
+    updateStage(
+      'firebase_upload',
+      'success',
+      `Uploaded GLB & manifest to gs://${bucketName}/${glbStoragePath}`
+    );
+  } catch (err: any) {
+    const errCode = err?.code || '';
+    const errMsg = err instanceof Error ? err.message : String(err);
+    const isBucketMissing =
+      errCode === 'storage/bucket-not-found' ||
+      /404|bucket.*not.*exist|not found/i.test(errMsg);
+    updateStage(
+      'firebase_upload',
+      'failed',
+      isBucketMissing
+        ? `Firebase Storage bucket "${bucketName}" does not exist (HTTP 404). Workflow stopped.`
+        : `Firebase Storage upload failed (${errCode || 'upload_error'})`,
+      errMsg
+    );
+    if (isBucketMissing) {
+      throw new FirebaseStorageNotProvisionedError(
+        `Firebase Storage bucket "${bucketName}" returned 404. Create the bucket in Firebase Console (${consoleUrl}) on the Blaze plan before rendering.`,
+        {
+          bucketName,
+          projectId: fbProjectId,
+          consoleUrl,
+          stages: stages.map((s) => ({ ...s })),
+        }
+      );
+    }
+    throw err;
   }
 
-  // Always stage binary GLB & manifest on ERP server so local headless Blender CPU worker can execute directly
-  let idToken = '';
-  let serverStageOk = false;
-  let serverStageError: string | undefined;
+  // Also stage binary GLB & manifest on ERP server so local headless Blender CPU worker can execute directly when CLOUD_FUNCTION_DISPATCH_URL is unset
   try {
-    idToken = await currentUser.getIdToken();
-    const uploadResp = await fetch('/api/render/upload-inputs', {
+    await fetch('/api/render/upload-inputs', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -253,32 +494,11 @@ export async function submitBlenderRenderJob(req: SubmitRenderRequest): Promise<
         manifestJson: manifestStr,
       }),
     });
-    const uploadData = await uploadResp.json().catch(() => ({}));
-    if (uploadResp.ok && uploadData.ok) {
-      serverStageOk = true;
-    } else {
-      serverStageError = uploadData?.error || `HTTP ${uploadResp.status}`;
-    }
-  } catch (err) {
-    serverStageError = err instanceof Error ? err.message : String(err);
+  } catch {
+    // Non-fatal if Cloud Run dispatcher handles inputs directly from Firebase Storage
   }
 
-  if (firebaseUploadOk) {
-    updateStage('firebase_upload', 'success', `Uploaded GLB & manifest to gs://${storage.app.options.storageBucket}/${glbStoragePath}`);
-  } else if (serverStageOk) {
-    updateStage(
-      'firebase_upload',
-      'warning',
-      `Firebase Storage unavailable; staged GLB (${(glbBuffer.byteLength / 1024).toFixed(1)} KB) & manifest on ERP host`,
-      firebaseStorageError
-    );
-  } else {
-    const combinedErr = `Firebase Storage: ${firebaseStorageError || 'failed'} | ERP Host: ${serverStageError || 'failed'}`;
-    updateStage('firebase_upload', 'failed', 'Both Firebase Storage and ERP staging failed', combinedErr);
-    throw new Error(combinedErr);
-  }
-
-  // Stage 4: Create Firestore renderJobs document with genuine server timestamps
+  // Stage 4: Create Firestore renderJobs document with genuine server timestamps & resolved bucket
   updateStage('render_job_creation', 'running', 'Writing renderJobs document to Cloud Firestore...');
   const renderJobId = `rj_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
   const jobDocPayload = {
@@ -291,6 +511,7 @@ export async function submitBlenderRenderJob(req: SubmitRenderRequest): Promise<
     projectName,
     storeId: req.project?.storeId || req.storeIdFallback || 'store_blr',
     designVersion,
+    storageBucket: bucketName,
     glbStoragePath,
     manifestStoragePath,
     qualityPreset: req.qualityPreset,
@@ -300,10 +521,9 @@ export async function submitBlenderRenderJob(req: SubmitRenderRequest): Promise<
     lightingPreset: req.lightingPreset,
     status: 'queued' as const,
     progressPct: 10,
-    statusMessage: 'GLB & scene manifest ready. Dispatching Blender Cycles worker...',
+    statusMessage: 'GLB & scene manifest uploaded to Firebase Storage. Dispatching Blender Cycles worker...',
     attempts: 0,
     dispatchState: 'awaiting_cloud_worker' as const,
-    storageWarning: firebaseStorageError || null,
     diagnostics: stages.map((s) => ({ ...s })),
     createdBy: currentUser.email || 'designer@elaraliving.in',
     createdByUid: currentUser.uid,
@@ -347,7 +567,6 @@ export async function submitBlenderRenderJob(req: SubmitRenderRequest): Promise<
         samples,
         glbStoragePath,
         manifestStoragePath,
-        firebaseStorageError,
         initialStages: stages.map((s) => ({ ...s })),
       }),
     });

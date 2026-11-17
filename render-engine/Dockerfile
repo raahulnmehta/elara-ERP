@@ -47,10 +47,10 @@ COPY camera_setup.py /app/camera_setup.py
 COPY lighting_setup.py /app/lighting_setup.py
 COPY render.py /app/render.py
 
-# Environment defaults for Elara Living project
+# Environment defaults for Elara Living project (set FIREBASE_STORAGE_BUCKET via Cloud Run --set-env-vars)
 ENV FIREBASE_PROJECT_ID="civic-period-58kj5"
 ENV FIRESTORE_DATABASE_ID="ai-studio-elaralivingerp-433b0c09-94ae-46bf-bf85-a3c86ecc69d9"
-ENV FIREBASE_STORAGE_BUCKET="civic-period-58kj5.firebasestorage.app"
+ENV FIREBASE_STORAGE_BUCKET=""
 ENV RENDER_DEVICE="CPU"
 
 ENTRYPOINT ["blender", "--background", "--python-exit-code", "1", "--python", "/app/render.py", "--"]

@@ -26,6 +26,13 @@ service firebase.storage {
         && request.resource.size < 50 * 1024 * 1024;
     }
 
+    // Authenticated user-scoped Storage connectivity diagnostics
+    match /storage-diagnostics/{userId}/{fileName} {
+      allow read, write: if isSignedIn()
+        && request.auth.uid == userId
+        && request.resource.size < 10 * 1024 * 1024;
+    }
+
     // Deny everything else by default
     match /{allPaths=**} {
       allow read, write: if false;

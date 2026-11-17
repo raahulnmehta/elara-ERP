@@ -1091,24 +1091,99 @@ function sanitizePathSegment(seg: string, fallback = 'default'): string {
   return cleaned.replace(/^\.+/, '') || fallback;
 }
 
-function getFirebaseAppletConfig(): { projectId: string; firestoreDatabaseId: string; storageBucket: string; apiKey: string } {
+function getFirebaseAppletConfig(): { projectId: string; firestoreDatabaseId: string; storageBucket: string; apiKey: string; storageBucketSource: 'env' | 'firebase-applet-config.json' | 'unconfigured' } {
+  const envBucket = (process.env.FIREBASE_STORAGE_BUCKET || process.env.VITE_FIREBASE_STORAGE_BUCKET || '')
+    .trim()
+    .replace(/^gs:\/\//, '');
   try {
     const cfgPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
     const raw = JSON.parse(fs.readFileSync(cfgPath, 'utf-8'));
+    const cfgBucket = String(raw.storageBucket || '').trim().replace(/^gs:\/\//, '');
+    const resolvedBucket = envBucket || cfgBucket;
     return {
       projectId: raw.projectId || 'civic-period-58kj5',
       firestoreDatabaseId: raw.firestoreDatabaseId || '(default)',
-      storageBucket: raw.storageBucket || 'civic-period-58kj5.firebasestorage.app',
+      storageBucket: resolvedBucket,
       apiKey: raw.apiKey || '',
+      storageBucketSource: envBucket ? 'env' : cfgBucket ? 'firebase-applet-config.json' : 'unconfigured',
     };
   } catch {
     return {
-      projectId: 'civic-period-58kj5',
-      firestoreDatabaseId: 'ai-studio-elaralivingerp-433b0c09-94ae-46bf-bf85-a3c86ecc69d9',
-      storageBucket: 'civic-period-58kj5.firebasestorage.app',
-      apiKey: '',
+      projectId: process.env.FIREBASE_PROJECT_ID || 'civic-period-58kj5',
+      firestoreDatabaseId:
+        process.env.FIRESTORE_DATABASE_ID || 'ai-studio-elaralivingerp-433b0c09-94ae-46bf-bf85-a3c86ecc69d9',
+      storageBucket: envBucket,
+      apiKey: process.env.FIREBASE_API_KEY || '',
+      storageBucketSource: envBucket ? 'env' : 'unconfigured',
     };
   }
+}
+
+async function checkFirebaseStorageBucketHealth(bucketName: string, idToken?: string): Promise<{
+  configuredBucket: string;
+  bucketExists: boolean;
+  firebaseRestStatus: number;
+  gcsRestStatus: number;
+  message: string;
+  consoleUrl: string;
+}> {
+  const cfg = getFirebaseAppletConfig();
+  const consoleUrl = `https://console.firebase.google.com/project/${encodeURIComponent(cfg.projectId)}/storage`;
+  if (!bucketName) {
+    return {
+      configuredBucket: '',
+      bucketExists: false,
+      firebaseRestStatus: 0,
+      gcsRestStatus: 0,
+      message: 'No Firebase Storage bucket is configured in environment or firebase-applet-config.json.',
+      consoleUrl,
+    };
+  }
+
+  let fbStatus = 0;
+  let gcsStatus = 0;
+  try {
+    const fbResp = await fetch(
+      `https://firebasestorage.googleapis.com/v0/b/${encodeURIComponent(bucketName)}/o?maxResults=1`,
+      idToken ? { headers: { Authorization: `Firebase ${idToken}` } } : undefined
+    );
+    fbStatus = fbResp.status;
+  } catch {
+    fbStatus = 0;
+  }
+
+  try {
+    const gcsResp = await fetch(
+      `https://storage.googleapis.com/storage/v1/b/${encodeURIComponent(bucketName)}`
+    );
+    gcsStatus = gcsResp.status;
+  } catch {
+    gcsStatus = 0;
+  }
+
+  const is404 = fbStatus === 404 || gcsStatus === 404;
+  if (is404) {
+    return {
+      configuredBucket: bucketName,
+      bucketExists: false,
+      firebaseRestStatus: fbStatus,
+      gcsRestStatus: gcsStatus,
+      message: `Firebase Storage bucket "${bucketName}" returned HTTP 404 (The specified bucket does not exist). Create the default Storage bucket in Firebase Console (${consoleUrl}) on the Blaze plan before uploading 3D scenes or renders.`,
+      consoleUrl,
+    };
+  }
+
+  const bucketExists = fbStatus === 200 || fbStatus === 401 || fbStatus === 403 || gcsStatus === 200 || gcsStatus === 401 || gcsStatus === 403;
+  return {
+    configuredBucket: bucketName,
+    bucketExists,
+    firebaseRestStatus: fbStatus,
+    gcsRestStatus: gcsStatus,
+    message: bucketExists
+      ? `Firebase Storage bucket "${bucketName}" exists (Firebase REST HTTP ${fbStatus}, GCS HTTP ${gcsStatus}).`
+      : `Unable to reach Firebase Storage bucket "${bucketName}" (Firebase REST ${fbStatus}, GCS ${gcsStatus}).`,
+    consoleUrl,
+  };
 }
 
 function resolveBlenderBinary(): { binPath: string | null; version: string | null } {
@@ -1289,12 +1364,132 @@ app.get('/api/render/status/:jobId', async (req: Request, res: Response) => {
     const jobId = sanitizePathSegment(req.params.jobId);
     const telemetry = renderTelemetryStore.get(jobId);
     if (!telemetry) {
-      return res.status(404).json({ ok: false, error: `No active local worker telemetry for ${jobId}` });
+      // Check disk telemetry snapshot if server restarted after a local render
+      const outputsDir = path.join(RENDER_STORAGE_ROOT, 'render-outputs');
+      if (fs.existsSync(outputsDir)) {
+        for (const proj of fs.readdirSync(outputsDir)) {
+          const projDir = path.join(outputsDir, proj);
+          if (!fs.statSync(projDir).isDirectory()) continue;
+          for (const ver of fs.readdirSync(projDir)) {
+            const statusCandidate = path.join(projDir, ver, `${jobId}.status.json`);
+            if (fs.existsSync(statusCandidate)) {
+              try {
+                const disk = JSON.parse(fs.readFileSync(statusCandidate, 'utf-8'));
+                const verNum = Number(ver.replace(/^v/, '')) || 1;
+                const publicPath = `/api/render/outputs/${proj}/${ver}/${jobId}.png`;
+                return res.json({
+                  ok: true,
+                  available: true,
+                  telemetry: {
+                    renderJobId: jobId,
+                    projectId: proj,
+                    designVersion: verNum,
+                    status: disk.status || 'completed',
+                    progressPct: disk.progressPct ?? 100,
+                    statusMessage: disk.message || 'Recovered from local status snapshot',
+                    workerMode: 'local_blender_cpu',
+                    workerDevice: disk.workerDevice || 'CPU',
+                    blenderVersion: disk.blenderVersion || 'Blender 4.2.3 LTS',
+                    outputStoragePath: fs.existsSync(path.join(projDir, ver, `${jobId}.png`)) ? publicPath : undefined,
+                    outputDownloadUrl: fs.existsSync(path.join(projDir, ver, `${jobId}.png`)) ? publicPath : undefined,
+                    pngBytes: disk.pngBytes,
+                    renderDurationSec: disk.renderDurationSec,
+                    errorDetails: disk.errorDetails,
+                    logs: [],
+                    stages: [],
+                    updatedAt: new Date().toISOString(),
+                  },
+                });
+              } catch {
+                // Ignore malformed snapshot
+              }
+            }
+          }
+        }
+      }
+      // Return 200 available:false instead of 404 so browser polling falls back quietly to Firestore onSnapshot
+      return res.json({ ok: true, available: false, telemetry: null });
     }
-    return res.json({ ok: true, telemetry });
+    return res.json({ ok: true, available: true, telemetry });
   } catch (err: any) {
     const status = /token|authorization/i.test(err?.message || '') ? 401 : 500;
     return res.status(status).json({ ok: false, error: err?.message || 'Status lookup failed' });
+  }
+});
+
+// Verify Firebase Storage bucket existence from backend using identical config source as frontend
+app.get('/api/render/storage-health', async (req: Request, res: Response) => {
+  try {
+    const authHeader = req.headers.authorization as string;
+    await verifyFirebaseIdToken(authHeader);
+    const idToken = authHeader.slice(7).trim();
+    const cfg = getFirebaseAppletConfig();
+    const health = await checkFirebaseStorageBucketHealth(cfg.storageBucket, idToken);
+    return res.json({
+      ok: true,
+      projectId: cfg.projectId,
+      firestoreDatabaseId: cfg.firestoreDatabaseId,
+      storageBucket: health.configuredBucket,
+      storageBucketSource: cfg.storageBucketSource,
+      bucketExists: health.bucketExists,
+      firebaseRestStatus: health.firebaseRestStatus,
+      gcsRestStatus: health.gcsRestStatus,
+      message: health.message,
+      consoleUrl: health.consoleUrl,
+      requiredIamRoles: ['roles/storage.objectAdmin', 'roles/datastore.user'],
+    });
+  } catch (err: any) {
+    const status = /token|authorization/i.test(err?.message || '') ? 401 : 500;
+    return res.status(status).json({ ok: false, error: err?.message || 'Storage health check failed' });
+  }
+});
+
+// Verify backend / worker download from Firebase Storage (private authenticated download URL)
+app.post('/api/render/verify-worker-download', async (req: Request, res: Response) => {
+  try {
+    await verifyFirebaseIdToken(req.headers.authorization);
+    const { downloadUrl, expectedKind } = req.body || {};
+    if (!downloadUrl || typeof downloadUrl !== 'string') {
+      return res.status(400).json({ ok: false, error: 'downloadUrl is required' });
+    }
+    const cfg = getFirebaseAppletConfig();
+    const expectedPrefix = `https://firebasestorage.googleapis.com/v0/b/${encodeURIComponent(cfg.storageBucket)}/`;
+    if (!cfg.storageBucket || !downloadUrl.startsWith(expectedPrefix)) {
+      return res.status(400).json({
+        ok: false,
+        error: `Download URL must target configured bucket "${cfg.storageBucket}"`,
+      });
+    }
+    const resp = await fetch(downloadUrl);
+    if (!resp.ok) {
+      const txt = await resp.text().catch(() => '');
+      return res.status(resp.status).json({
+        ok: false,
+        httpStatus: resp.status,
+        error: `Worker download failed with HTTP ${resp.status}: ${txt.slice(0, 240)}`,
+      });
+    }
+    const buf = Buffer.from(await resp.arrayBuffer());
+    let validSignature = buf.byteLength > 0;
+    if (expectedKind === 'glb') {
+      validSignature = buf.byteLength >= 20 && buf.subarray(0, 4).toString('ascii') === 'glTF';
+    } else if (expectedKind === 'png') {
+      validSignature =
+        buf.byteLength >= 8 &&
+        buf[0] === 0x89 &&
+        buf[1] === 0x50 &&
+        buf[2] === 0x4e &&
+        buf[3] === 0x47;
+    }
+    return res.json({
+      ok: validSignature,
+      byteLength: buf.byteLength,
+      validSignature,
+      contentType: resp.headers.get('content-type') || 'application/octet-stream',
+    });
+  } catch (err: any) {
+    const status = /token|authorization/i.test(err?.message || '') ? 401 : 500;
+    return res.status(status).json({ ok: false, error: err?.message || 'Worker download verification failed' });
   }
 });
 
@@ -1621,15 +1816,29 @@ app.post('/api/render/dispatch', async (req: Request, res: Response) => {
   }
 });
 
-app.get('/api/render/health', (_req: Request, res: Response) => {
+app.get('/api/render/health', async (_req: Request, res: Response) => {
   const blender = resolveBlenderBinary();
+  const cfg = getFirebaseAppletConfig();
+  const storageHealth = await checkFirebaseStorageBucketHealth(cfg.storageBucket);
   res.json({
     ok: true,
     cloudDispatchConfigured: Boolean(process.env.CLOUD_FUNCTION_DISPATCH_URL),
     localBlenderAvailable: Boolean(blender.binPath),
     blenderVersion: blender.version,
+    storageBucket: cfg.storageBucket,
+    storageBucketSource: cfg.storageBucketSource,
+    storageBucketExists: storageHealth.bucketExists,
+    storageMessage: storageHealth.message,
     workerImageSource: '/render-engine/Dockerfile',
     functionsSource: '/functions/src/index.ts',
+  });
+});
+
+// Explicit JSON 404 handler for any unmatched /api/* route so Express never falls through to Vite HTML or silent 404s
+app.use('/api', (req: Request, res: Response) => {
+  return res.status(404).json({
+    ok: false,
+    error: `ERP API endpoint not found: ${req.method} ${req.originalUrl}`,
   });
 });
 

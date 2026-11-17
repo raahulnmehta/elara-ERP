@@ -528,6 +528,7 @@
         "projectName": { "type": "string", "maxLength": 160 },
         "storeId": { "type": "string", "maxLength": 64 },
         "designVersion": { "type": "integer" },
+        "storageBucket": { "type": "string", "maxLength": 200 },
         "glbStoragePath": { "type": "string", "maxLength": 500 },
         "manifestStoragePath": { "type": "string", "maxLength": 500 },
         "qualityPreset": { "type": "string", "enum": ["draft", "professional", "ultra"] },

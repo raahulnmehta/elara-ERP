@@ -1,14 +1,43 @@
 import { onRequest } from 'firebase-functions/v2/https';
 import * as logger from 'firebase-functions/logger';
+import { readFileSync } from 'fs';
+import * as path from 'path';
 import { initializeApp, getApps } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore, FieldValue } from 'firebase-admin/firestore';
+import { getStorage } from 'firebase-admin/storage';
 import { CloudTasksClient } from '@google-cloud/tasks';
 import { GoogleAuth } from 'google-auth-library';
 
-const PROJECT_ID = process.env.FIREBASE_PROJECT_ID || process.env.GCLOUD_PROJECT || 'civic-period-58kj5';
+function readProjectAppletConfig(): { projectId?: string; firestoreDatabaseId?: string; storageBucket?: string } {
+  const candidates = [
+    path.resolve(process.cwd(), 'firebase-applet-config.json'),
+    path.resolve(process.cwd(), '..', 'firebase-applet-config.json'),
+  ];
+  for (const cfgPath of candidates) {
+    try {
+      return JSON.parse(readFileSync(cfgPath, 'utf-8'));
+    } catch {
+      // Try next path
+    }
+  }
+  return {};
+}
+
+const appletConfig = readProjectAppletConfig();
+const PROJECT_ID = process.env.FIREBASE_PROJECT_ID || process.env.GCLOUD_PROJECT || appletConfig.projectId || 'civic-period-58kj5';
 const FIRESTORE_DB_ID =
-  process.env.FIRESTORE_DATABASE_ID || 'ai-studio-elaralivingerp-433b0c09-94ae-46bf-bf85-a3c86ecc69d9';
+  process.env.FIRESTORE_DATABASE_ID ||
+  appletConfig.firestoreDatabaseId ||
+  'ai-studio-elaralivingerp-433b0c09-94ae-46bf-bf85-a3c86ecc69d9';
+const STORAGE_BUCKET = (
+  process.env.FIREBASE_STORAGE_BUCKET ||
+  process.env.STORAGE_BUCKET ||
+  appletConfig.storageBucket ||
+  ''
+)
+  .trim()
+  .replace(/^gs:\/\//, '');
 const REGION = process.env.GCP_REGION || 'asia-south1';
 const TASKS_QUEUE = process.env.CLOUD_TASKS_QUEUE || 'elara-cycles-render-queue';
 const CLOUD_RUN_JOB_CPU = process.env.CLOUD_RUN_RENDER_JOB_CPU || 'elara-cycles-render-cpu';
@@ -18,7 +47,10 @@ const TASKS_OIDC_SA =
   `elara-cycles-dispatcher@${PROJECT_ID}.iam.gserviceaccount.com`;
 
 if (getApps().length === 0) {
-  initializeApp({ projectId: PROJECT_ID });
+  initializeApp({
+    projectId: PROJECT_ID,
+    ...(STORAGE_BUCKET ? { storageBucket: STORAGE_BUCKET } : {}),
+  });
 }
 
 const db = getFirestore(FIRESTORE_DB_ID);
@@ -59,6 +91,29 @@ export const dispatchRenderJob = onRequest({ region: REGION, cors: false }, asyn
     }
 
     const jobRef = db.collection('renderJobs').doc(renderJobId);
+    const preSnap = await jobRef.get();
+    if (!preSnap.exists) {
+      res.status(404).json({ dispatched: false, error: `Render job '${renderJobId}' not found.` });
+      return;
+    }
+    const targetBucket = String(preSnap.data()?.storageBucket || STORAGE_BUCKET || '').trim();
+    if (!targetBucket) {
+      res.status(500).json({
+        dispatched: false,
+        error: 'FIREBASE_STORAGE_BUCKET is not configured on backend or renderJobs document.',
+      });
+      return;
+    }
+
+    const [bucketExists] = await getStorage().bucket(targetBucket).exists();
+    if (!bucketExists) {
+      res.status(404).json({
+        dispatched: false,
+        error: `Firebase Storage bucket "${targetBucket}" does not exist (HTTP 404). Create the bucket in Firebase Console before dispatching renders.`,
+      });
+      return;
+    }
+
     const txResult = await db.runTransaction(async (tx) => {
       const snap = await tx.get(jobRef);
       if (!snap.exists) {
@@ -77,6 +132,7 @@ export const dispatchRenderJob = onRequest({ region: REGION, cors: false }, asyn
       tx.update(jobRef, {
         status: 'queued',
         dispatchState: 'dispatched',
+        storageBucket: targetBucket,
         statusMessage: `Queued in Cloud Tasks by ${decoded.email || decoded.uid}.`,
         updatedAt: FieldValue.serverTimestamp(),
       });

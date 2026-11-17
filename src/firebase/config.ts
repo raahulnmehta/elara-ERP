@@ -17,10 +17,18 @@ import firebaseConfig from '../../firebase-applet-config.json';
 // Single-instance initialization check
 const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApps()[0];
 
+// Read Storage bucket exclusively from Vite env override or firebase-applet-config.json (never hardcoded)
+export const configuredStorageBucket: string | undefined =
+  ((import.meta as any).env?.VITE_FIREBASE_STORAGE_BUCKET || firebaseConfig.storageBucket || '')
+    .trim()
+    .replace(/^gs:\/\//, '') || undefined;
+
 // CRITICAL: The app will break without firebaseConfig.firestoreDatabaseId
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
-export const storage = getStorage(app);
+export const storage = configuredStorageBucket
+  ? getStorage(app, `gs://${configuredStorageBucket}`)
+  : getStorage(app);
 storage.maxUploadRetryTime = 5000;
 storage.maxOperationRetryTime = 5000;
 
