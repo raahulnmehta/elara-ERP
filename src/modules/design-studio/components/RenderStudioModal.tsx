@@ -87,6 +87,7 @@ export function RenderStudioModal({
   const [frontendImgInfo, setFrontendImgInfo] = useState<string | null>(null);
   const [showBlenderLogs, setShowBlenderLogs] = useState(false);
   const [storageHealth, setStorageHealth] = useState<StorageHealthStatus | null>(null);
+  const [storageCheckError, setStorageCheckError] = useState<string | null>(null);
   const [isCheckingStorage, setIsCheckingStorage] = useState(false);
   const [isTestingRoundtrip, setIsTestingRoundtrip] = useState(false);
   const [roundtripReport, setRoundtripReport] = useState<StorageRoundtripReport | null>(null);
@@ -101,27 +102,33 @@ export function RenderStudioModal({
     [activeJobs, lastSubmittedJobId]
   );
 
-  // Check real Firebase Storage bucket readiness when Render Studio opens
+  // Check real Firebase Storage bucket readiness via POST /api/storage/health when Render Studio opens
   useEffect(() => {
     if (!isOpen) return;
     let cancelled = false;
     setIsCheckingStorage(true);
+    setStorageCheckError(null);
     void checkFirebaseStorageReadiness()
       .then((status) => {
         if (cancelled) return;
         setStorageHealth(status);
-        if (!status.bucketExists) {
+        if (!status.bucketExists || status.httpStatus === 404) {
           setMissingBucketInfo({
-            bucketName: status.storageBucket || '(unconfigured)',
+            bucketName: status.bucket || status.storageBucket || '(unconfigured)',
             projectId: status.projectId,
             consoleUrl: status.consoleUrl,
           });
         } else {
           setMissingBucketInfo(null);
         }
+        if (!status.success) {
+          setStorageCheckError(status.error || status.message || `HTTP ${status.httpStatus}`);
+        }
       })
-      .catch(() => {
-        // Ignored until user submits render or clicks verify
+      .catch((err) => {
+        if (cancelled) return;
+        setStorageHealth(null);
+        setStorageCheckError(err instanceof Error ? err.message : 'Storage health check failed');
       })
       .finally(() => {
         if (!cancelled) setIsCheckingStorage(false);
@@ -266,25 +273,34 @@ export function RenderStudioModal({
   const handleVerifyStorageRoundtrip = async () => {
     setIsTestingRoundtrip(true);
     setErrorMsg(null);
+    setStorageCheckError(null);
     setRoundtripReport(null);
     try {
       const report = await verifyFirebaseStorageRoundtrip();
       setRoundtripReport(report);
-      const fresh = await checkFirebaseStorageReadiness().catch(() => null);
+      const fresh = await checkFirebaseStorageReadiness().catch((err) => {
+        setStorageCheckError(err instanceof Error ? err.message : 'Storage health request failed');
+        return null;
+      });
       if (fresh) {
         setStorageHealth(fresh);
+        if (!fresh.success) {
+          setStorageCheckError(fresh.error || fresh.message || `HTTP ${fresh.httpStatus}`);
+        }
         setMissingBucketInfo(
-          fresh.bucketExists
+          fresh.bucketExists && fresh.httpStatus !== 404
             ? null
             : {
-                bucketName: fresh.storageBucket || '(unconfigured)',
+                bucketName: fresh.bucket || fresh.storageBucket || '(unconfigured)',
                 projectId: fresh.projectId,
                 consoleUrl: fresh.consoleUrl,
               }
         );
       }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Firebase Storage verification test failed.');
+      const msg = err instanceof Error ? err.message : 'Firebase Storage verification test failed.';
+      setErrorMsg(msg);
+      setStorageCheckError(msg);
     } finally {
       setIsTestingRoundtrip(false);
     }
@@ -657,9 +673,9 @@ export function RenderStudioModal({
           {/* Firebase Storage Readiness & Console Setup Gate */}
           <div
             className={`p-4 rounded-lg border space-y-2.5 ${
-              missingBucketInfo
+              missingBucketInfo || (storageHealth && !storageHealth.success) || storageCheckError
                 ? 'bg-rose-50 border-rose-300 text-rose-950'
-                : storageHealth?.bucketExists
+                : storageHealth?.success && storageHealth.write && storageHealth.read && storageHealth.delete
                   ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
                   : 'bg-slate-50 border-slate-200 text-slate-800'
             }`}
@@ -668,16 +684,16 @@ export function RenderStudioModal({
               <div className="font-bold flex items-center gap-1.5">
                 {isCheckingStorage ? (
                   <Loader2 className="w-4 h-4 animate-spin text-slate-500" />
-                ) : missingBucketInfo ? (
+                ) : missingBucketInfo || (storageHealth && !storageHealth.success) || storageCheckError ? (
                   <AlertTriangle className="w-4 h-4 text-rose-600" />
-                ) : storageHealth?.bucketExists ? (
+                ) : storageHealth?.success && storageHealth.write && storageHealth.read && storageHealth.delete ? (
                   <CheckCircle2 className="w-4 h-4 text-emerald-600" />
                 ) : (
                   <ShieldAlert className="w-4 h-4 text-amber-600" />
                 )}
                 <span>
                   Firebase Storage Bucket:{' '}
-                  <code className="font-mono">{storageHealth?.storageBucket || missingBucketInfo?.bucketName || 'Checking...'}</code>
+                  <code className="font-mono">{storageHealth?.bucket || storageHealth?.storageBucket || missingBucketInfo?.bucketName || 'Unverified'}</code>
                 </span>
               </div>
               <button
@@ -690,6 +706,29 @@ export function RenderStudioModal({
                 {isTestingRoundtrip ? 'Testing Storage...' : 'Verify Storage & Run Roundtrip Test'}
               </button>
             </div>
+
+            {storageHealth && (
+              <div className="flex flex-wrap items-center gap-2 font-mono text-[10px]">
+                <span className="px-2 py-0.5 rounded bg-white/80 border border-slate-200">
+                  POST /api/storage/health → HTTP {storageHealth.httpStatus} ({storageHealth.status})
+                </span>
+                <span className={`px-2 py-0.5 rounded border ${storageHealth.write ? 'bg-emerald-100 border-emerald-300 text-emerald-800' : 'bg-rose-100 border-rose-300 text-rose-800'}`}>
+                  write: {String(storageHealth.write)}
+                </span>
+                <span className={`px-2 py-0.5 rounded border ${storageHealth.read ? 'bg-emerald-100 border-emerald-300 text-emerald-800' : 'bg-rose-100 border-rose-300 text-rose-800'}`}>
+                  read: {String(storageHealth.read)}
+                </span>
+                <span className={`px-2 py-0.5 rounded border ${storageHealth.delete ? 'bg-emerald-100 border-emerald-300 text-emerald-800' : 'bg-rose-100 border-rose-300 text-rose-800'}`}>
+                  delete: {String(storageHealth.delete)}
+                </span>
+              </div>
+            )}
+
+            {storageCheckError && !missingBucketInfo && (
+              <div className="text-[11px] font-medium text-rose-900">
+                Storage health error: {storageCheckError}
+              </div>
+            )}
 
             {missingBucketInfo && (
               <div className="text-[11px] space-y-1.5 text-rose-900">

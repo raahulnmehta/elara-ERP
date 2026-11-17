@@ -11,8 +11,27 @@ import { getStorage as getAdminStorage } from 'firebase-admin/storage';
 
 dotenv.config();
 
+function resolveServerPort(): number {
+  const args = process.argv.slice(2);
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--port' && args[i + 1]) {
+      const parsed = Number(args[i + 1]);
+      if (Number.isFinite(parsed) && parsed > 0) return parsed;
+    } else if (args[i].startsWith('--port=')) {
+      const parsed = Number(args[i].split('=')[1]);
+      if (Number.isFinite(parsed) && parsed > 0) return parsed;
+    }
+  }
+  const envPort = Number(process.env.PORT);
+  const nginxPort = Number(process.env.NGINX_PORT);
+  if (process.env.NODE_ENV !== 'production' && envPort && nginxPort && envPort === nginxPort) {
+    return Number(process.env.DEFAULT_APP_PORT) || 3000;
+  }
+  return envPort || Number(process.env.DEFAULT_APP_PORT) || 3000;
+}
+
 const app = express();
-const port = process.env.PORT || 3000;
+const port = resolveServerPort();
 
 app.use(express.json({ limit: '64mb' }));
 
