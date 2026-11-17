@@ -40,15 +40,22 @@ import { buildSceneManifestV2 } from './sceneManifest';
 const COLLECTION_RENDER_JOBS = 'renderJobs';
 
 export interface StorageHealthStatus {
+  success: boolean;
+  service: string;
+  httpStatus: number;
   projectId: string;
+  bucket: string;
   storageBucket: string;
-  storageBucketSource: 'env' | 'firebase-applet-config.json' | 'unconfigured';
+  storageBucketSource?: 'env' | 'firebase-applet-config.json' | 'unconfigured';
   bucketExists: boolean;
-  firebaseRestStatus: number;
-  gcsRestStatus: number;
-  message: string;
+  write: boolean;
+  read: boolean;
+  delete: boolean;
+  status: string;
+  message?: string;
+  error?: string;
   consoleUrl: string;
-  requiredIamRoles: string[];
+  requiredIamRoles?: string[];
 }
 
 export interface StorageRoundtripReport {
@@ -172,21 +179,50 @@ export async function checkFirebaseStorageReadiness(): Promise<StorageHealthStat
     throw new Error('Authentication required before checking Firebase Storage status.');
   }
   const idToken = await user.getIdToken();
-  const resp = await fetch('/api/render/storage-health', {
-    headers: { Authorization: `Bearer ${idToken}` },
+  const resp = await fetch('/api/storage/health', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
   });
-  const data = await resp.json().catch(() => ({}));
-  if (!resp.ok || !data?.ok) {
-    throw new Error(data?.error || `Storage health endpoint returned HTTP ${resp.status}`);
+  const data = await resp.json().catch(() => null);
+  if (!data || typeof data !== 'object' || data.service !== 'firebase-storage') {
+    throw new Error(
+      data?.error || `Storage health endpoint POST /api/storage/health returned HTTP ${resp.status}`
+    );
   }
-  return data as StorageHealthStatus;
+  const bucket = String(data.bucket || data.storageBucket || configuredStorageBucket || '').trim();
+  const fbProjectId = String(data.projectId || storage.app.options.projectId || 'civic-period-58kj5').trim();
+  return {
+    success: Boolean(data.success) && resp.ok && data.write === true && data.read === true && data.delete === true,
+    service: 'firebase-storage',
+    httpStatus: resp.status,
+    projectId: fbProjectId,
+    bucket,
+    storageBucket: bucket,
+    storageBucketSource: data.storageBucketSource,
+    bucketExists: data.bucketExists !== undefined ? Boolean(data.bucketExists) : resp.status !== 404,
+    write: Boolean(data.write),
+    read: Boolean(data.read),
+    delete: Boolean(data.delete),
+    status: String(data.status || (resp.ok ? 'healthy' : 'error')),
+    message: data.message || data.error || `HTTP ${resp.status}`,
+    error: data.error,
+    consoleUrl:
+      data.consoleUrl || `https://console.firebase.google.com/project/${encodeURIComponent(fbProjectId)}/storage`,
+    requiredIamRoles: Array.isArray(data.requiredIamRoles)
+      ? data.requiredIamRoles
+      : ['roles/storage.objectAdmin', 'roles/datastore.user'],
+  };
 }
 
 /**
- * Executes real end-to-end Storage checks once the bucket exists:
- * 1) Small text probe upload + metadata existence verification
- * 2) Minimal binary GLB upload + backend worker download verification
- * 3) Valid 1x1 PNG upload + authenticated retrieval for UI display
+ * Executes real end-to-end Storage checks:
+ * 1) Authenticated Admin SDK POST /api/storage/health (bucket exists + write + read + verify + delete)
+ * 2) Authenticated Web SDK file upload + metadata verification
+ * 3) Sample binary GLB upload + backend worker download verification
+ * 4) Valid 1x1 PNG upload + authenticated retrieval for UI display
  */
 export async function verifyFirebaseStorageRoundtrip(): Promise<StorageRoundtripReport> {
   const user = auth.currentUser;
@@ -208,12 +244,19 @@ export async function verifyFirebaseStorageRoundtrip(): Promise<StorageRoundtrip
   try {
     const health = await checkFirebaseStorageReadiness();
     steps.push({
-      name: '1. Bucket Existence Check',
-      ok: health.bucketExists,
-      detail: health.message,
+      name: `1. Admin SDK Storage Health (HTTP ${health.httpStatus})`,
+      ok: health.success,
+      detail: health.success
+        ? `Healthy on "${health.bucket}" (write=${health.write}, read=${health.read}, delete=${health.delete})`
+        : `[${health.status}] ${health.error || health.message || `HTTP ${health.httpStatus}`}`,
     });
-    if (!health.bucketExists) {
-      return { ok: false, bucket: health.storageBucket || bucket, steps, error: health.message };
+    if (!health.success) {
+      return {
+        ok: false,
+        bucket: health.bucket || bucket,
+        steps,
+        error: health.error || health.message || `HTTP ${health.httpStatus}`,
+      };
     }
 
     const idToken = await user.getIdToken();
@@ -403,22 +446,37 @@ export async function submitBlenderRenderJob(req: SubmitRenderRequest): Promise<
 
   const idToken = await currentUser.getIdToken();
 
-  // Verify bucket actually exists using authenticated backend check + REST probe (never assume bucket exists)
+  // Verify bucket actually exists & is writable using Admin SDK health endpoint (never assume bucket exists)
   try {
     const storageHealth = await checkFirebaseStorageReadiness();
-    if (!storageHealth.bucketExists) {
+    if (!storageHealth.bucketExists || storageHealth.httpStatus === 404) {
+      const msg =
+        storageHealth.error ||
+        `Firebase Storage bucket "${storageHealth.bucket || bucketName}" not found (HTTP 404). Workflow stopped.`;
       updateStage(
         'firebase_upload',
         'failed',
-        `Firebase Storage bucket "${storageHealth.storageBucket || bucketName}" not found (HTTP 404). Workflow stopped.`,
-        storageHealth.message
+        `Firebase Storage bucket "${storageHealth.bucket || bucketName}" not found (HTTP 404). Workflow stopped.`,
+        msg
       );
-      throw new FirebaseStorageNotProvisionedError(storageHealth.message, {
-        bucketName: storageHealth.storageBucket || bucketName,
+      throw new FirebaseStorageNotProvisionedError(msg, {
+        bucketName: storageHealth.bucket || bucketName,
         projectId: storageHealth.projectId || fbProjectId,
         consoleUrl: storageHealth.consoleUrl || consoleUrl,
         stages: stages.map((s) => ({ ...s })),
       });
+    }
+    if (!storageHealth.success) {
+      const errMsg =
+        storageHealth.error ||
+        `Storage health check failed (HTTP ${storageHealth.httpStatus}, status=${storageHealth.status}).`;
+      updateStage(
+        'firebase_upload',
+        'failed',
+        `Storage health check failed (HTTP ${storageHealth.httpStatus}). Workflow stopped.`,
+        errMsg
+      );
+      throw new Error(errMsg);
     }
   } catch (err) {
     if (err instanceof FirebaseStorageNotProvisionedError) {

@@ -308,3 +308,123 @@ export const retryFailedRenderJob = onRequest({ region: REGION, cors: false }, a
     res.status(500).json({ error: err?.message || 'Retry failed' });
   }
 });
+
+/**
+ * Step 4: Authenticated Firebase Storage Health Check Cloud Function.
+ * Executes inside project civic-period-58kj5 with Admin SDK, performs controlled
+ * write -> read -> content verification -> delete on a temporary object.
+ */
+export const storageHealth = onRequest({ region: REGION, cors: true }, async (req, res) => {
+  if (req.method !== 'POST' && req.method !== 'GET') {
+    res.status(405).json({ success: false, error: 'Method not allowed; use POST or GET.' });
+    return;
+  }
+
+  let decoded: { uid: string; email?: string };
+  try {
+    decoded = await verifyFirebaseBearer(req.headers.authorization);
+  } catch (authErr: any) {
+    res.status(401).json({
+      success: false,
+      service: 'firebase-storage',
+      bucket: STORAGE_BUCKET,
+      write: false,
+      read: false,
+      delete: false,
+      status: 'unauthorized',
+      error: authErr?.message || 'Authentication required',
+    });
+    return;
+  }
+
+  if (!STORAGE_BUCKET) {
+    res.status(404).json({
+      success: false,
+      service: 'firebase-storage',
+      bucket: '',
+      write: false,
+      read: false,
+      delete: false,
+      status: 'bucket_not_configured',
+      error: 'FIREBASE_STORAGE_BUCKET is not configured.',
+    });
+    return;
+  }
+
+  let writeOk = false;
+  let readOk = false;
+  let deleteOk = false;
+  const nonce = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  const safeUid = decoded.uid.replace(/[^a-zA-Z0-9._-]/g, '_');
+  const tempPath = `storage-health-check/${safeUid}/probe-${nonce}.txt`;
+  const expectedBody = `elara-storage-health:${PROJECT_ID}:${nonce}`;
+
+  try {
+    const bucket = getStorage().bucket(STORAGE_BUCKET);
+    const [exists] = await bucket.exists();
+    if (!exists) {
+      res.status(404).json({
+        success: false,
+        service: 'firebase-storage',
+        bucket: STORAGE_BUCKET,
+        write: false,
+        read: false,
+        delete: false,
+        status: 'bucket_not_found',
+        error: `Firebase Storage bucket "${STORAGE_BUCKET}" does not exist.`,
+      });
+      return;
+    }
+
+    const file = bucket.file(tempPath);
+    try {
+      await file.save(expectedBody, {
+        resumable: false,
+        contentType: 'text/plain; charset=utf-8',
+        metadata: { cacheControl: 'no-store' },
+      });
+      writeOk = true;
+
+      const [downloaded] = await file.download();
+      if (downloaded.toString('utf-8') !== expectedBody) {
+        throw new Error('Content verification mismatch on test read.');
+      }
+      readOk = true;
+    } finally {
+      if (writeOk) {
+        await file.delete({ ignoreNotFound: true });
+        deleteOk = true;
+      }
+    }
+
+    res.status(200).json({
+      success: true,
+      service: 'firebase-storage',
+      bucket: STORAGE_BUCKET,
+      write: writeOk,
+      read: readOk,
+      delete: deleteOk,
+      status: 'healthy',
+    });
+  } catch (err: any) {
+    logger.error('storageHealth error', err);
+    const code = Number(err?.code || err?.status || 0);
+    const msg = String(err?.message || err || 'Internal storage error');
+    const httpStatus =
+      code === 404 || /does not exist|no such bucket|not found/i.test(msg)
+        ? 404
+        : code === 403 || /permission|forbidden|caller does not have|billing/i.test(msg)
+          ? 403
+          : 500;
+    res.status(httpStatus).json({
+      success: false,
+      service: 'firebase-storage',
+      bucket: STORAGE_BUCKET,
+      write: writeOk,
+      read: readOk,
+      delete: deleteOk,
+      status: httpStatus === 404 ? 'bucket_not_found' : httpStatus === 403 ? 'permission_denied' : 'error',
+      error: msg.slice(0, 400),
+    });
+  }
+});

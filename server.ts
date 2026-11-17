@@ -6,6 +6,8 @@ import { createServer as createViteServer } from 'vite';
 import path from 'path';
 import dotenv from 'dotenv';
 import { GoogleGenAI } from '@google/genai';
+import { initializeApp as initializeAdminApp, getApps as getAdminApps } from 'firebase-admin/app';
+import { getStorage as getAdminStorage } from 'firebase-admin/storage';
 
 dotenv.config();
 
@@ -1417,32 +1419,219 @@ app.get('/api/render/status/:jobId', async (req: Request, res: Response) => {
   }
 });
 
-// Verify Firebase Storage bucket existence from backend using identical config source as frontend
-app.get('/api/render/storage-health', async (req: Request, res: Response) => {
+function getAdminStorageClient(projectId: string, bucketName: string) {
+  if (getAdminApps().length === 0) {
+    initializeAdminApp({
+      projectId,
+      ...(bucketName ? { storageBucket: bucketName } : {}),
+    });
+  }
+  return getAdminStorage();
+}
+
+function classifyGcsHttpStatus(err: any): number {
+  const numericCode = Number(err?.code || err?.status || err?.response?.status || 0);
+  if (numericCode === 401) return 401;
+  if (numericCode === 403) return 403;
+  if (numericCode === 404) return 404;
+  const msg = String(err?.message || '').toLowerCase();
+  if (/does not exist|no such bucket|not found/.test(msg)) return 404;
+  if (/permission|forbidden|caller does not have|access denied|billing|unauthorized/.test(msg)) return 403;
+  return 500;
+}
+
+function sanitizeStorageErrorMessage(err: any): string {
+  const raw = String(err?.message || err || 'Unknown Storage error');
+  return raw.replace(/-----BEGIN[^-]+-----[\s\S]*?-----END[^-]+-----/g, '[REDACTED_KEY]').slice(0, 400);
+}
+
+// Canonical Firebase Admin SDK Storage Health Check (write -> read -> verify -> delete)
+async function handleStorageHealthRequest(req: Request, res: Response) {
+  const cfg = getFirebaseAppletConfig();
+  const bucketName = cfg.storageBucket;
+  const consoleUrl = `https://console.firebase.google.com/project/${encodeURIComponent(cfg.projectId)}/storage`;
+
+  let caller: { uid: string; email?: string };
   try {
-    const authHeader = req.headers.authorization as string;
-    await verifyFirebaseIdToken(authHeader);
-    const idToken = authHeader.slice(7).trim();
-    const cfg = getFirebaseAppletConfig();
-    const health = await checkFirebaseStorageBucketHealth(cfg.storageBucket, idToken);
-    return res.json({
-      ok: true,
+    caller = await verifyFirebaseIdToken(req.headers.authorization);
+  } catch (authErr: any) {
+    return res.status(401).json({
+      success: false,
+      ok: false,
+      service: 'firebase-storage',
       projectId: cfg.projectId,
-      firestoreDatabaseId: cfg.firestoreDatabaseId,
-      storageBucket: health.configuredBucket,
+      bucket: bucketName,
+      write: false,
+      read: false,
+      delete: false,
+      status: 'unauthorized',
+      error: authErr?.message || 'Firebase Authentication required',
+      consoleUrl,
+    });
+  }
+
+  // Optional forwarding to deployed Firebase Cloud Function in civic-period-58kj5
+  const cloudHealthUrl = (process.env.CLOUD_FUNCTION_STORAGE_HEALTH_URL || '').trim();
+  if (cloudHealthUrl) {
+    try {
+      const upstream = await fetch(cloudHealthUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: req.headers.authorization as string,
+        },
+        body: JSON.stringify({ requestedBy: caller.uid }),
+      });
+      const payload = await upstream.json().catch(() => ({
+        success: false,
+        service: 'firebase-storage',
+        bucket: bucketName,
+        status: 'upstream_invalid_json',
+        error: `Cloud Function returned HTTP ${upstream.status}`,
+      }));
+      return res.status(upstream.status).json(payload);
+    } catch (proxyErr: any) {
+      return res.status(502).json({
+        success: false,
+        ok: false,
+        service: 'firebase-storage',
+        projectId: cfg.projectId,
+        bucket: bucketName,
+        write: false,
+        read: false,
+        delete: false,
+        status: 'cloud_function_unreachable',
+        error: sanitizeStorageErrorMessage(proxyErr),
+        consoleUrl,
+      });
+    }
+  }
+
+  if (!bucketName) {
+    return res.status(404).json({
+      success: false,
+      ok: false,
+      service: 'firebase-storage',
+      projectId: cfg.projectId,
+      bucket: '',
+      storageBucket: '',
       storageBucketSource: cfg.storageBucketSource,
-      bucketExists: health.bucketExists,
-      firebaseRestStatus: health.firebaseRestStatus,
-      gcsRestStatus: health.gcsRestStatus,
-      message: health.message,
-      consoleUrl: health.consoleUrl,
+      bucketExists: false,
+      write: false,
+      read: false,
+      delete: false,
+      status: 'bucket_not_configured',
+      error: 'No Firebase Storage bucket configured in environment or firebase-applet-config.json.',
+      consoleUrl,
+    });
+  }
+
+  let writeOk = false;
+  let readOk = false;
+  let deleteOk = false;
+  const nonce = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  const tempPath = `storage-health-check/${sanitizePathSegment(caller.uid)}/probe-${nonce}.txt`;
+  const expectedBody = `elara-storage-health:${cfg.projectId}:${nonce}`;
+
+  try {
+    const adminStorage = getAdminStorageClient(cfg.projectId, bucketName);
+    const bucket = adminStorage.bucket(bucketName);
+
+    const [exists] = await bucket.exists();
+    if (!exists) {
+      return res.status(404).json({
+        success: false,
+        ok: false,
+        service: 'firebase-storage',
+        projectId: cfg.projectId,
+        bucket: bucketName,
+        storageBucket: bucketName,
+        storageBucketSource: cfg.storageBucketSource,
+        bucketExists: false,
+        write: false,
+        read: false,
+        delete: false,
+        status: 'bucket_not_found',
+        error: `Firebase Storage bucket "${bucketName}" does not exist (HTTP 404). Create the bucket in Firebase Console on the Blaze plan.`,
+        consoleUrl,
+        requiredIamRoles: ['roles/storage.objectAdmin', 'roles/datastore.user'],
+      });
+    }
+
+    const file = bucket.file(tempPath);
+    try {
+      await file.save(expectedBody, {
+        resumable: false,
+        contentType: 'text/plain; charset=utf-8',
+        metadata: {
+          cacheControl: 'no-store',
+          metadata: { purpose: 'storage-health-check', uid: caller.uid },
+        },
+      });
+      writeOk = true;
+
+      const [downloaded] = await file.download();
+      const actualBody = downloaded.toString('utf-8');
+      if (actualBody !== expectedBody) {
+        throw new Error('Read verification mismatch: downloaded contents did not match written payload.');
+      }
+      readOk = true;
+    } finally {
+      if (writeOk) {
+        try {
+          await file.delete({ ignoreNotFound: true });
+          deleteOk = true;
+        } catch (delErr: any) {
+          deleteOk = false;
+          throw delErr;
+        }
+      }
+    }
+
+    return res.status(200).json({
+      success: true,
+      ok: true,
+      service: 'firebase-storage',
+      projectId: cfg.projectId,
+      bucket: bucketName,
+      storageBucket: bucketName,
+      storageBucketSource: cfg.storageBucketSource,
+      bucketExists: true,
+      write: writeOk,
+      read: readOk,
+      delete: deleteOk,
+      status: 'healthy',
+      message: `Firebase Admin SDK verified write/read/delete on private bucket "${bucketName}".`,
+      consoleUrl,
       requiredIamRoles: ['roles/storage.objectAdmin', 'roles/datastore.user'],
     });
   } catch (err: any) {
-    const status = /token|authorization/i.test(err?.message || '') ? 401 : 500;
-    return res.status(status).json({ ok: false, error: err?.message || 'Storage health check failed' });
+    const statusCode = classifyGcsHttpStatus(err);
+    const errMsg = sanitizeStorageErrorMessage(err);
+    return res.status(statusCode).json({
+      success: false,
+      ok: false,
+      service: 'firebase-storage',
+      projectId: cfg.projectId,
+      bucket: bucketName,
+      storageBucket: bucketName,
+      storageBucketSource: cfg.storageBucketSource,
+      bucketExists: statusCode !== 404,
+      write: writeOk,
+      read: readOk,
+      delete: deleteOk,
+      status: statusCode === 404 ? 'bucket_not_found' : statusCode === 403 ? 'permission_denied' : 'error',
+      error: errMsg,
+      consoleUrl,
+      requiredIamRoles: ['roles/storage.objectAdmin', 'roles/datastore.user'],
+    });
   }
-});
+}
+
+app.post('/api/storage/health', handleStorageHealthRequest);
+app.get('/api/storage/health', handleStorageHealthRequest);
+app.post('/api/render/storage-health', handleStorageHealthRequest);
+app.get('/api/render/storage-health', handleStorageHealthRequest);
 
 // Verify backend / worker download from Firebase Storage (private authenticated download URL)
 app.post('/api/render/verify-worker-download', async (req: Request, res: Response) => {
